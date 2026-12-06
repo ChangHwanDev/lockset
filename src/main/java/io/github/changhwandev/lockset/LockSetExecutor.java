@@ -55,6 +55,9 @@ public class LockSetExecutor {
                 releaseAll(held);
                 throw ex;
             }
+            if (log.isDebugEnabled()) {
+                log.debug("Holding " + held.size() + " lock(s) until the transaction completes");
+            }
             return action.run();
         }
         try {
@@ -82,9 +85,16 @@ public class LockSetExecutor {
                 waitingFor = key;
                 Duration remaining = Duration.ofNanos(Math.max(budget - (System.nanoTime() - start), 0));
                 if (!client.tryLock(key, remaining, request.leaseTime())) {
+                    if (log.isDebugEnabled()) {
+                        log.debug("Could not acquire lock: " + key + " (holding " + held.size() + " of "
+                                + keys.size() + ")");
+                    }
                     throw new LockSetAcquisitionException(key, keys, null);
                 }
                 held.push(key);
+                if (log.isDebugEnabled()) {
+                    log.debug("Acquired lock: " + key + " (" + held.size() + " of " + keys.size() + ")");
+                }
             }
             complete = true;
             return held;
@@ -131,6 +141,9 @@ public class LockSetExecutor {
                 String key = held.pop();
                 try {
                     client.unlock(key);
+                    if (log.isDebugEnabled()) {
+                        log.debug("Released lock: " + key);
+                    }
                 }
                 catch (RuntimeException ex) {
                     log.warn("Failed to release lock: " + key, ex);
