@@ -16,7 +16,11 @@ public void ship(List<String> barcodes) {
 
 ## Why
 
-There are many examples of a distributed lock on a single key. A single key is not enough when **one request occupies several stock items at the same time**, as when shipping a bundle. Taking a separate lock for each component leads to these problems:
+There are many examples of a distributed lock on a single key. A single key is not enough when **one request occupies several stock items at the same time**, as when shipping a bundle.
+
+Joining the keys into one lock key is not enough either. It only excludes requests that lock exactly the same set. Requests whose sets overlap partly, such as `[A, B]` and `[B, C]`, get different lock keys and run at the same time.
+
+So each component needs its own lock, and that leads to these problems:
 
 - When two requests take the same components in different orders, each holds half and waits for the other until both fail.
 - When a request fails after taking only some of the locks and does not release them, it blocks other requests too.
@@ -75,20 +79,6 @@ To see every lock being taken and released, turn on debug logging:
 ```properties
 logging.level.io.github.changhwandev.lockset=debug
 ```
-
-## How it differs
-
-Based on reading each project's README or article in December 2026.
-
-| Project | Scope |
-|---|---|
-| [ShedLock](https://github.com/lukas-krecan/ShedLock) | Makes sure a scheduled task runs at most once at the same time. One lock per task name |
-| [`@DistributedLock` from the Kurly tech blog](https://helloworld.kurly.com/blog/distributed-redisson-lock/) | Locks a single key and releases after the commit |
-| [lock4j](https://github.com/baomidou/lock4j) | Several key expressions are combined into one lock key |
-| Redisson `RedissonMultiLock` | An API that groups several locks. The annotation and transaction binding are up to you |
-| lockset | Acquires several keys in sorted order, releases after the transaction ends, and lets you choose the failure policy |
-
-Combining several keys into one lock key only excludes requests that lock exactly the same set. Requests whose sets overlap partly, such as `[A, B]` and `[B, C]`, get different lock keys and do not block each other. lockset takes one lock per key, so they do.
 
 ## Limitations
 
