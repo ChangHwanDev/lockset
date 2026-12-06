@@ -32,6 +32,8 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testImplementation 'org.assertj:assertj-core'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    // Shows log output while the tests run. Levels are set in src/test/resources/logback-test.xml.
+    testRuntimeOnly 'ch.qos.logback:logback-classic'
 }
 
 java {
@@ -45,11 +47,40 @@ tasks.withType(JavaCompile).configureEach {
     options.compilerArgs << '-parameters'
 }
 
-tasks.named('test') {
-    useJUnitPlatform()
+tasks.withType(Test).configureEach {
     testLogging {
         events 'passed', 'skipped', 'failed'
     }
+}
+
+// Unit tests. They use a recording fake instead of Redis.
+tasks.named('test') {
+    useJUnitPlatform {
+        excludeTags 'redis'
+    }
+}
+
+// Tests tagged "redis" need a running Redis, so they are kept out of 'test' and 'build'.
+//   ./gradlew integrationTest
+//   ./gradlew integrationTest -PredisAddress=redis://127.0.0.1:6380 -PredisDatabase=15
+// The address and database can also be given as LOCKSET_REDIS_ADDRESS and LOCKSET_REDIS_DATABASE.
+tasks.register('integrationTest', Test) {
+    description = 'Runs the tests tagged "redis" against a real Redis.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    shouldRunAfter tasks.named('test')
+    useJUnitPlatform {
+        includeTags 'redis'
+    }
+    systemProperty 'lockset.redis.address', providers.gradleProperty('redisAddress')
+            .orElse(providers.environmentVariable('LOCKSET_REDIS_ADDRESS'))
+            .getOrElse('redis://127.0.0.1:6379')
+    systemProperty 'lockset.redis.database', providers.gradleProperty('redisDatabase')
+            .orElse(providers.environmentVariable('LOCKSET_REDIS_DATABASE'))
+            .getOrElse('0')
+    // The outcome depends on a Redis outside the build, so a previous result is never reused.
+    outputs.upToDateWhen { false }
 }
 
 publishing {

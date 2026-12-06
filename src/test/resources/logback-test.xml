@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Logging for the tests only. It is not part of the published library. -->
+<configuration>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <!-- The thread name shows which caller took or released a lock. Stack traces are cut to one line. -->
+            <pattern>%d{HH:mm:ss.SSS} %-5level [%thread] %logger{0} - %msg%n%ex{short}</pattern>
+        </encoder>
+    </appender>
+
+    <!-- lockset itself: every lock taken and released. -->
+    <logger name="io.github.changhwandev.lockset" level="DEBUG"/>
+
+    <!-- Everything else (Spring, Redisson, Netty): problems only. -->
+    <root level="WARN">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+
+</configuration>
