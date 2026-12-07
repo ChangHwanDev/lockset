@@ -1,6 +1,6 @@
 plugins {
     id 'java-library'
-    id 'maven-publish'
+    id 'com.vanniktech.maven.publish' version '0.37.0'
 }
 
 group = 'io.github.changhwandev'
@@ -16,10 +16,21 @@ repositories {
     mavenCentral()
 }
 
+configurations {
+    // Versions of Spring and test libraries come from the Spring Boot BOM. It is applied to the
+    // classpaths of this build only. Declared on api, it would be published with the library and
+    // pull every project that uses lockset up to the versions of this Spring Boot release.
+    bom {
+        canBeConsumed = false
+        canBeResolved = false
+    }
+    [compileClasspath, runtimeClasspath, testCompileClasspath, testRuntimeClasspath, annotationProcessor].each {
+        it.extendsFrom(bom)
+    }
+}
+
 dependencies {
-    // Versions of Spring and test libraries come from the Spring Boot BOM.
-    api platform("org.springframework.boot:spring-boot-dependencies:${springBootVersion}")
-    annotationProcessor platform("org.springframework.boot:spring-boot-dependencies:${springBootVersion}")
+    bom platform("org.springframework.boot:spring-boot-dependencies:${springBootVersion}")
 
     api 'org.springframework.boot:spring-boot-autoconfigure'
     api 'org.springframework:spring-aop'
@@ -34,10 +45,6 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     // Shows log output while the tests run. Levels are set in src/test/resources/logback-test.xml.
     testRuntimeOnly 'ch.qos.logback:logback-classic'
-}
-
-java {
-    withSourcesJar()
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -83,19 +90,57 @@ tasks.register('integrationTest', Test) {
     outputs.upToDateWhen { false }
 }
 
+// Publishes to Maven Central through the Central Portal. The plugin adds the sources and javadoc
+// jars and creates the publication.
+//   ./gradlew publishToMavenCentral             uploads; release it with the Publish button in the portal
+//   ./gradlew publishAndReleaseToMavenCentral   uploads and releases
+// The portal token and the signing key are read from ~/.gradle/gradle.properties:
+//   mavenCentralUsername, mavenCentralPassword
+//   signing.keyId, signing.password, signing.secretKeyRingFile
+mavenPublishing {
+    publishToMavenCentral()
+    // Maven Central requires signatures. Without a key the artifacts are left unsigned, so that
+    // publishToMavenLocal works on a machine that has none.
+    if (providers.gradleProperty('signing.keyId').present || providers.gradleProperty('signingInMemoryKey').present) {
+        signAllPublications()
+    }
+
+    pom {
+        name = 'lockset'
+        description = project.description
+        inceptionYear = '2026'
+        url = 'https://github.com/ChangHwanDev/lockset'
+        licenses {
+            license {
+                name = 'MIT License'
+                url = 'https://opensource.org/license/mit'
+            }
+        }
+        developers {
+            developer {
+                id = 'ChangHwanDev'
+                name = 'ChangHwanDev'
+                url = 'https://github.com/ChangHwanDev'
+            }
+        }
+        scm {
+            url = 'https://github.com/ChangHwanDev/lockset'
+            connection = 'scm:git:https://github.com/ChangHwanDev/lockset.git'
+            developerConnection = 'scm:git:ssh://git@github.com/ChangHwanDev/lockset.git'
+        }
+    }
+}
+
 publishing {
-    publications {
-        mavenJava(MavenPublication) {
-            from components.java
-            pom {
-                name = 'lockset'
-                description = project.description
-                licenses {
-                    license {
-                        name = 'MIT License'
-                        url = 'https://opensource.org/license/mit'
-                    }
-                }
+    publications.withType(MavenPublication).configureEach {
+        // The Spring dependencies are declared without versions. Publish the versions that this
+        // build resolved from the BOM.
+        versionMapping {
+            usage('java-api') {
+                fromResolutionOf('runtimeClasspath')
+            }
+            usage('java-runtime') {
+                fromResolutionResult()
             }
         }
     }
