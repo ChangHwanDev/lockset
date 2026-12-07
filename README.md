@@ -1,5 +1,7 @@
 # lockset
 
+[![CI](https://github.com/ChangHwanDev/lockset/actions/workflows/ci.yml/badge.svg)](https://github.com/ChangHwanDev/lockset/actions/workflows/ci.yml)
+
 [한국어](README.ko.md)
 
 A Spring Boot starter for distributed locks that cover several resources at once. Add the dependency and put `@LockSet` on a method.
@@ -12,7 +14,7 @@ public void ship(List<String> barcodes) {
 }
 ```
 
-> **Status: early version (0.1.0-SNAPSHOT).** The core behavior is covered by unit tests and by integration tests against a real Redis. The artifact is not published to Maven Central.
+> **Status: early version (0.1.0-SNAPSHOT).** The core behavior is covered by unit tests and by integration tests against a real Redis 7. The artifact is not published to Maven Central.
 
 ## Why
 
@@ -111,7 +113,7 @@ The integration tests use two Redisson clients as two application instances and 
 
 To use another Redis, pass `-PredisAddress=redis://host:port -PredisDatabase=15`, or set `LOCKSET_REDIS_ADDRESS` and `LOCKSET_REDIS_DATABASE`. Every key is created under a prefix unique to the run and is gone by the end of it.
 
-Built against Java 17, Spring Boot 4.2 and Redisson 4.8.
+Built against Java 17, Spring Boot 4.2 and Redisson 4.8. CI runs the unit tests on Java 17, 21 and 25 and the integration tests on Redis 7.
 
 ## License
 

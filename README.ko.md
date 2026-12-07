@@ -1,5 +1,7 @@
 # lockset
 
+[![CI](https://github.com/ChangHwanDev/lockset/actions/workflows/ci.yml/badge.svg)](https://github.com/ChangHwanDev/lockset/actions/workflows/ci.yml)
+
 [English](README.md)
 
 여러 자원을 한 번에 잠그는 Spring Boot 분산락 스타터입니다. 의존성을 추가하고 메서드에 `@LockSet`을 붙이면 됩니다.
@@ -12,7 +14,7 @@ public void ship(List<String> barcodes) {
 }
 ```
 
-> **상태: 초기 버전(0.1.0-SNAPSHOT).** 핵심 동작은 단위 테스트와 실제 Redis를 쓰는 통합 테스트로 확인했습니다. Maven Central에는 아직 올리지 않았습니다.
+> **상태: 초기 버전(0.1.0-SNAPSHOT).** 핵심 동작은 단위 테스트와 실제 Redis 7을 쓰는 통합 테스트로 확인했습니다. Maven Central에는 아직 올리지 않았습니다.
 
 ## 왜 만들었나
 
@@ -111,7 +113,7 @@ logging.level.io.github.changhwandev.lockset=debug
 
 다른 Redis를 쓰려면 `-PredisAddress=redis://host:port -PredisDatabase=15`를 넘기거나 `LOCKSET_REDIS_ADDRESS`, `LOCKSET_REDIS_DATABASE` 환경 변수를 설정합니다. 모든 키는 실행마다 다른 접두사 아래에 만들고, 테스트가 끝나면 남지 않습니다.
 
-Java 17, Spring Boot 4.2, Redisson 4.8 기준입니다.
+Java 17, Spring Boot 4.2, Redisson 4.8 기준입니다. CI에서 단위 테스트는 Java 17, 21, 25로, 통합 테스트는 Redis 7로 돌립니다.
 
 ## 라이선스
 
