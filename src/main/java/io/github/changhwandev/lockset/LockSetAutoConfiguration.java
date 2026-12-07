@@ -2,7 +2,9 @@ package io.github.changhwandev.lockset;
 
 import org.redisson.api.RedissonClient;
 
+import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -50,8 +52,32 @@ public class LockSetAutoConfiguration {
         // the ordering of Redisson's own auto-configuration.
         @Bean
         @ConditionalOnMissingBean(KeyLockClient.class)
-        KeyLockClient redissonKeyLockClient(ObjectProvider<RedissonClient> redisson) {
-            return new RedissonKeyLockClient(redisson::getObject);
+        KeyLockClient redissonKeyLockClient(ObjectProvider<RedissonClient> redisson, ListableBeanFactory beanFactory) {
+            return new CheckedRedissonKeyLockClient(redisson, beanFactory);
+        }
+    }
+
+    /**
+     * Checks once every bean has been created that a RedissonClient exists. Without the check
+     * the application would start, and the first call to a @LockSet method would fail.
+     */
+    static final class CheckedRedissonKeyLockClient extends RedissonKeyLockClient implements SmartInitializingSingleton {
+
+        private final ListableBeanFactory beanFactory;
+
+        CheckedRedissonKeyLockClient(ObjectProvider<RedissonClient> redisson, ListableBeanFactory beanFactory) {
+            super(redisson::getObject);
+            this.beanFactory = beanFactory;
+        }
+
+        @Override
+        public void afterSingletonsInstantiated() {
+            // Looked up by name only, so the check does not create the client or connect to Redis.
+            if (this.beanFactory.getBeanNamesForType(RedissonClient.class, true, false).length == 0) {
+                throw new IllegalStateException("@LockSet needs a RedissonClient bean, and none was found. "
+                        + "Define one, register a KeyLockClient bean to use another store, "
+                        + "or set lockset.enabled=false.");
+            }
         }
     }
 }

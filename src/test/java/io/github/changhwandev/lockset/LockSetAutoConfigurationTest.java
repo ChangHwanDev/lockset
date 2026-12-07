@@ -6,6 +6,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import io.github.changhwandev.lockset.LockSetExceptions.LockSetUnavailableException;
 import org.junit.jupiter.api.Test;
+import org.redisson.api.RedissonClient;
 
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -98,6 +99,51 @@ class LockSetAutoConfigurationTest {
                     "lock:lockset:stock:A-1", "lock:lockset:stock:B-2", "work",
                     "unlock:lockset:stock:B-2", "unlock:lockset:stock:A-1");
         });
+    }
+
+    @Test
+    void aBeanThatImplementsAnInterfaceCanStillBeInjectedAsItsOwnClass() {
+        this.runner.run(context -> {
+            // DefaultWarehouse has @LockSet and no @Transactional, so only lockset proxies it.
+            context.getBean(DefaultWarehouse.class).receive(List.of("A-1"));
+
+            assertThat(context.getBean(EventLog.class).entries).containsExactly(
+                    "lock:lockset:stock:A-1", "work", "unlock:lockset:stock:A-1");
+        });
+    }
+
+    @Test
+    void refusesToStartWithoutARedissonClient() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class))
+                .run(context -> assertThat(context).getFailure().isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("RedissonClient"));
+    }
+
+    @Test
+    void startsWithoutConnectingWhenARedissonClientIsDefined() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class))
+                .withBean(RedissonClient.class, () -> {
+                    throw new AssertionError("the check must not create the client");
+                }, definition -> definition.setLazyInit(true))
+                .run(context -> assertThat(context).hasNotFailed());
+    }
+
+    @Test
+    void startsWithoutARedissonClientWhenAnotherKeyLockClientIsRegistered() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class))
+                .withBean(KeyLockClient.class, RecordingKeyLockClient::new)
+                .run(context -> assertThat(context).hasNotFailed());
+    }
+
+    @Test
+    void startsWithoutARedissonClientWhenDisabled() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class))
+                .withPropertyValues("lockset.enabled=false")
+                .run(context -> assertThat(context).hasNotFailed());
     }
 
     @Test
