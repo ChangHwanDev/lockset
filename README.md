@@ -14,7 +14,7 @@ public void ship(List<String> barcodes) {
 }
 ```
 
-> **Status: early version (0.1.0-SNAPSHOT).** The core behavior is covered by unit tests and by integration tests against a real Redis 7. The artifact is not published to Maven Central.
+> **Status: early version (0.1.0).** The core behavior is covered by unit tests and by integration tests against a real Redis 7. The artifact is not published to Maven Central.
 
 ## Why
 
@@ -50,7 +50,7 @@ The artifact is not on Maven Central yet, so publish it to your local Maven repo
 Then add `mavenLocal()` to the repositories of your project and declare the dependency.
 
 ```groovy
-implementation 'io.github.changhwandev:lockset-spring-boot-starter:0.1.0-SNAPSHOT'
+implementation 'io.github.changhwandev:lockset-spring-boot-starter:0.1.0'
 ```
 
 A `RedissonClient` bean is required. Use `redisson-spring-boot-starter` or register one yourself.
