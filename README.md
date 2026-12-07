@@ -14,7 +14,7 @@ public void ship(List<String> barcodes) {
 }
 ```
 
-> **Status: early version (0.1.0).** The core behavior is covered by unit tests and by integration tests against a real Redis 7. The artifact is not published to Maven Central.
+> **Status: early version (0.1.1).** The core behavior is covered by unit tests and by integration tests against a real Redis 7.
 
 ## Why
 
@@ -41,16 +41,22 @@ lockset handles only this part. The lock itself (waiting, automatic expiry renew
 
 ## Usage
 
-The artifact is not on Maven Central yet, so publish it to your local Maven repository first.
+The artifact is on Maven Central.
 
-```bash
-./gradlew publishToMavenLocal
-```
-
-Then add `mavenLocal()` to the repositories of your project and declare the dependency.
+Gradle:
 
 ```groovy
-implementation 'io.github.changhwandev:lockset-spring-boot-starter:0.1.0'
+implementation 'io.github.changhwandev:lockset-spring-boot-starter:0.1.1'
+```
+
+Maven:
+
+```xml
+<dependency>
+    <groupId>io.github.changhwandev</groupId>
+    <artifactId>lockset-spring-boot-starter</artifactId>
+    <version>0.1.1</version>
+</dependency>
 ```
 
 A `RedissonClient` bean is required. Use `redisson-spring-boot-starter` or register one yourself.

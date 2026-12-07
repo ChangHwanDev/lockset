@@ -14,7 +14,7 @@ public void ship(List<String> barcodes) {
 }
 ```
 
-> **상태: 초기 버전(0.1.0).** 핵심 동작은 단위 테스트와 실제 Redis 7을 쓰는 통합 테스트로 확인했습니다. Maven Central에는 아직 올리지 않았습니다.
+> **상태: 초기 버전(0.1.1).** 핵심 동작은 단위 테스트와 실제 Redis 7을 쓰는 통합 테스트로 확인했습니다.
 
 ## 왜 만들었나
 
@@ -41,16 +41,22 @@ lockset은 이 부분만 맡습니다. 락 자체(대기, 만료 자동 연장, 
 
 ## 사용법
 
-아직 Maven Central에 없으므로 먼저 로컬 Maven 저장소에 올립니다.
+Maven Central에 올라가 있습니다.
 
-```bash
-./gradlew publishToMavenLocal
-```
-
-그다음 쓰려는 프로젝트의 repositories에 `mavenLocal()`을 추가하고 의존성을 선언합니다.
+Gradle:
 
 ```groovy
-implementation 'io.github.changhwandev:lockset-spring-boot-starter:0.1.0'
+implementation 'io.github.changhwandev:lockset-spring-boot-starter:0.1.1'
+```
+
+Maven:
+
+```xml
+<dependency>
+    <groupId>io.github.changhwandev</groupId>
+    <artifactId>lockset-spring-boot-starter</artifactId>
+    <version>0.1.1</version>
+</dependency>
 ```
 
 `RedissonClient` 빈이 필요합니다. `redisson-spring-boot-starter`를 쓰거나 직접 등록합니다.
