@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'io.github.changhwandev'
-version = '0.1.1'
+version = '0.1.2'
 description = 'A Spring Boot starter for distributed locks that cover several resources at once'
 
 ext {
