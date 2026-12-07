@@ -1,7 +1,9 @@
 package io.github.changhwandev.lockset;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import io.github.changhwandev.lockset.LockSetExceptions.LockSetAcquisitionException;
 import io.github.changhwandev.lockset.LockSetExceptions.LockSetUnavailableException;
@@ -194,6 +196,48 @@ class LockSetExecutorTest {
         assertThatThrownBy(() -> this.executor.execute(request(false, "a"), () -> {
             throw new IllegalStateException("action failed");
         })).isInstanceOf(IllegalStateException.class).hasMessage("action failed");
+    }
+
+    @Test
+    void handsTheWholeSetToTheClientInOneCallMostRecentKeyFirst() throws Throwable {
+        List<List<String>> calls = new ArrayList<>();
+        KeyLockClient recording = new RecordingKeyLockClient() {
+            @Override
+            public Map<String, RuntimeException> unlockAll(List<String> keys) {
+                calls.add(keys);
+                return super.unlockAll(keys);
+            }
+        };
+
+        new LockSetExecutor(recording).execute(request(false, "b", "c", "a"), () -> "ok");
+
+        // One call lets the client send the releases together instead of waiting for each in turn.
+        assertThat(calls).containsExactly(List.of("c", "b", "a"));
+    }
+
+    @Test
+    void aClientThatFailsOnTheWholeSetDoesNotHideTheResultOfTheAction() throws Throwable {
+        KeyLockClient failing = new RecordingKeyLockClient() {
+            @Override
+            public Map<String, RuntimeException> unlockAll(List<String> keys) {
+                throw new IllegalStateException("release failed");
+            }
+        };
+
+        assertThat(new LockSetExecutor(failing).execute(request(false, "a", "b"), () -> "ok")).isEqualTo("ok");
+    }
+
+    @Test
+    void aClientThatReportsNoFailuresAsNullIsTakenToHaveReleasedEverything() throws Throwable {
+        KeyLockClient returningNull = new RecordingKeyLockClient() {
+            @Override
+            public Map<String, RuntimeException> unlockAll(List<String> keys) {
+                super.unlockAll(keys);
+                return null;
+            }
+        };
+
+        assertThat(new LockSetExecutor(returningNull).execute(request(false, "a", "b"), () -> "ok")).isEqualTo("ok");
     }
 
     private Object work() {

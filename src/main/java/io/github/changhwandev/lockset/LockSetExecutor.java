@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.Map;
 
 import io.github.changhwandev.lockset.LockSetExceptions.LockSetAcquisitionException;
 import io.github.changhwandev.lockset.LockSetExceptions.LockSetUnavailableException;
@@ -129,24 +130,35 @@ public class LockSetExecutor {
     }
 
     /**
-     * Releases in reverse order of acquisition. A failed release is only logged, so that it does
-     * not hide the outcome of the action.
+     * Hands every held key to the client in one call, most recently acquired first, so that the
+     * client can release them together. A failed release is only logged, so that it does not
+     * hide the outcome of the action.
      */
     private void releaseAll(Deque<String> held) {
+        if (held.isEmpty()) {
+            return;
+        }
         // A client that blocks on I/O gives up at once on an interrupted thread, and the locks
         // would stay held. Release first, then hand the interrupt back to the caller.
         boolean interrupted = Thread.interrupted();
         try {
-            while (!held.isEmpty()) {
-                String key = held.pop();
-                try {
-                    client.unlock(key);
-                    if (log.isDebugEnabled()) {
-                        log.debug("Released lock: " + key);
-                    }
+            List<String> keys = List.copyOf(held);
+            held.clear();
+            Map<String, RuntimeException> failures;
+            try {
+                failures = client.unlockAll(keys);
+            }
+            catch (RuntimeException ex) {
+                log.warn("Failed to release locks: " + keys, ex);
+                return;
+            }
+            for (String key : keys) {
+                RuntimeException failure = (failures != null ? failures.get(key) : null);
+                if (failure != null) {
+                    log.warn("Failed to release lock: " + key, failure);
                 }
-                catch (RuntimeException ex) {
-                    log.warn("Failed to release lock: " + key, ex);
+                else if (log.isDebugEnabled()) {
+                    log.debug("Released lock: " + key);
                 }
             }
         }

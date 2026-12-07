@@ -352,6 +352,51 @@ class LockSetRedisIntegrationTest {
                 .isEqualTo("next caller ran");
     }
 
+    @Test
+    void aSingleKeyCanBeLockedAndReleasedThroughTheClient() throws Exception {
+        KeyLockClient client = new RedissonKeyLockClient(() -> instanceA);
+
+        assertThat(client.tryLock(key("A"), Duration.ofSeconds(1), Duration.ZERO)).isTrue();
+        assertThat(instanceB.getLock(key("A")).isLocked()).isTrue();
+
+        client.unlock(key("A"));
+        assertThat(instanceB.getLock(key("A")).isLocked()).isFalse();
+
+        // The key is not held any more, so this thread has nothing to release.
+        assertThatThrownBy(() -> client.unlock(key("A"))).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(key("A"));
+    }
+
+    @Test
+    void anOutageDelaysTheCallerByOneTimeoutHoweverManyKeysAreHeld() throws Throwable {
+        String[] names = {"A", "B", "C", "D", "E", "F", "G", "H"};
+        long[] stalledAt = new long[1];
+
+        try (RedisProxy proxy = RedisProxy.inFrontOf(ADDRESS)) {
+            RedissonClient throughProxy = Redisson.create(redisConfigThrough(proxy));
+            try {
+                String result = executorOn(throughProxy).execute(request(Duration.ofSeconds(1), names), () -> {
+                    // Redis stops answering. Each release now runs into the 500ms response timeout.
+                    proxy.stall();
+                    stalledAt[0] = System.nanoTime();
+                    return "done";
+                });
+                Duration releasing = Duration.ofNanos(System.nanoTime() - stalledAt[0]);
+
+                assertThat(result).isEqualTo("done");
+                // Released one after another, eight keys would take eight timeouts: four seconds.
+                assertThat(releasing).isLessThan(Duration.ofSeconds(2));
+            }
+            finally {
+                throughProxy.shutdown();
+            }
+        }
+
+        // The releases never reached Redis. The locks expire on their own.
+        assertThat(executorB.execute(request(Duration.ofSeconds(10), names), () -> "next caller ran"))
+                .isEqualTo("next caller ran");
+    }
+
     private static Config redisConfig() {
         Config config = new Config();
         config.useSingleServer().setAddress(ADDRESS).setDatabase(DATABASE);

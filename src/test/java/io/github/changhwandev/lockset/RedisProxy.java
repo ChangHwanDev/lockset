@@ -1,6 +1,8 @@
 package io.github.changhwandev.lockset;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
@@ -10,10 +12,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Stands between a Redisson client and Redis, and forwards every connection until it is cut.
+ * Stands between a Redisson client and Redis, and forwards every connection until it is cut or
+ * stalled. The other clients in the test still reach Redis directly.
  *
- * Cutting it closes the open connections and refuses new ones. To the client that looks the same
- * as Redis going down, while the other clients in the test still reach Redis directly.
+ * Cutting it closes the open connections and refuses new ones. To the client that looks like
+ * Redis going down.
+ *
+ * Stalling it keeps the connections open and lets nothing through. To the client that looks like
+ * a Redis that has stopped answering, so every command runs into its timeout.
  */
 final class RedisProxy implements AutoCloseable {
 
@@ -33,6 +39,8 @@ final class RedisProxy implements AutoCloseable {
 
     private volatile boolean cut;
 
+    private volatile boolean stalled;
+
     private RedisProxy(String redisHost, int redisPort) throws IOException {
         this.redisHost = redisHost;
         this.redisPort = redisPort;
@@ -49,6 +57,11 @@ final class RedisProxy implements AutoCloseable {
     /** The address a client connects to in order to go through this proxy. */
     String address() {
         return "redis://127.0.0.1:" + this.listener.getLocalPort();
+    }
+
+    /** Keeps every connection open and stops passing anything along, in either direction. */
+    void stall() {
+        this.stalled = true;
     }
 
     /** Closes every connection and stops accepting new ones. */
@@ -95,9 +108,19 @@ final class RedisProxy implements AutoCloseable {
         }
     }
 
-    private static void forward(Socket from, Socket to) {
+    private void forward(Socket from, Socket to) {
         try {
-            from.getInputStream().transferTo(to.getOutputStream());
+            InputStream in = from.getInputStream();
+            OutputStream out = to.getOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                if (!this.stalled) {
+                    out.write(buffer, 0, read);
+                    out.flush();
+                }
+                // While stalled the bytes are dropped, so no command arrives and no answer returns.
+            }
         }
         catch (IOException ex) {
             // One side went away.

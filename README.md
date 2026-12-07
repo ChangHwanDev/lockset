@@ -33,7 +33,7 @@ lockset handles only this part. The lock itself (waiting, automatic expiry renew
 ## Rules
 
 1. **Acquire in sorted order.** Keys are de-duplicated and acquired one by one in sorted order. Every request acquires in the same order, so no two requests wait on each other.
-2. **All or nothing.** If any key cannot be acquired, the locks already taken are released in reverse order and the method is not invoked. The wait time is a budget for the whole set, not per key.
+2. **All or nothing.** If any key cannot be acquired, the locks already taken are released and the method is not invoked. The wait time is a budget for the whole set, not per key.
 3. **Release after the transaction ends.**
    - If the same method is `@Transactional`, the locks are acquired before the transaction begins and released after it commits.
    - If the method is called inside an existing transaction, the locks are held until that transaction commits or rolls back.
@@ -97,6 +97,7 @@ logging.level.io.github.changhwandev.lockset=debug
   - under snapshot isolation (MySQL `REPEATABLE READ`) the transaction may keep reading data from before it got the lock, so use a locking read (`SELECT ... FOR UPDATE`) or a conditional update as well
   - keys are sorted within one call only, so two transactions that call `@LockSet` methods several times in different orders can still wait on each other until one times out
 - If you set a lease time and the method runs longer than that, the lock expires first. With several keys, the lease of an earlier key keeps running while a later key is being waited for. The default (automatic renewal) is recommended.
+- If Redis becomes unreachable while the locks are held, the method still returns its result. The release fails and is logged, and the caller waits for one Redisson timeout, however many keys there are. Locks that could not be released expire on their own: after the lease time, or with automatic renewal after Redisson's `lockWatchdogTimeout` (30 seconds by default).
 - A namespace or key that contains `:` can collide with another namespace and key pair, because the parts are joined with `:`.
 - It cannot protect against a process that stalls while holding the locks, such as a long GC pause. If you need that guarantee, combine it with a database constraint or a fencing token.
 
@@ -116,6 +117,7 @@ The integration tests use two Redisson clients as two application instances and 
 - the locks are held until the transaction has committed
 - the locks are renewed for as long as the action runs
 - an unreachable Redis is handled according to the failure policy
+- losing Redis while the locks are held does not change the result of the method, and delays it by one timeout however many keys are held
 
 To use another Redis, pass `-PredisAddress=redis://host:port -PredisDatabase=15`, or set `LOCKSET_REDIS_ADDRESS` and `LOCKSET_REDIS_DATABASE`. Every key is created under a prefix unique to the run and is gone by the end of it.
 
