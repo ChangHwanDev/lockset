@@ -145,6 +145,57 @@ class LockSetExecutorTest {
         }
     }
 
+    @Test
+    void laterKeysGetOnlyWhatIsLeftOfTheWaitTime() throws Throwable {
+        // The store takes 300ms to hand out "a". That time comes out of the one-second budget.
+        this.client.answersAfter.put("a", Duration.ofMillis(300));
+
+        this.executor.execute(request(false, "a", "b"), this::work);
+
+        assertThat(this.client.waits.get("a")).isBetween(Duration.ofMillis(900), Duration.ofSeconds(1));
+        assertThat(this.client.waits.get("b")).isLessThan(Duration.ofMillis(800));
+    }
+
+    @Test
+    void aKeyReachedAfterTheWaitTimeHasRunOutIsNotWaitedFor() throws Throwable {
+        this.client.answersAfter.put("a", Duration.ofMillis(300));
+        LockSetRequest request = new LockSetRequest(List.of("a", "b"), Duration.ofMillis(100), Duration.ZERO, false);
+
+        this.executor.execute(request, this::work);
+
+        assertThat(this.client.waits.get("b")).isEqualTo(Duration.ZERO);
+    }
+
+    @Test
+    void reportsEveryRequestedKeyWhenOneCannotBeAcquired() {
+        this.client.busy.add("b");
+
+        assertThatThrownBy(() -> this.executor.execute(request(false, "c", "b", "a", "b"), this::work))
+                .isInstanceOfSatisfying(LockSetAcquisitionException.class,
+                        ex -> assertThat(ex.getKeys()).containsExactly("a", "b", "c"));
+    }
+
+    @Test
+    void keepsReleasingTheOtherKeysWhenOneReleaseFails() throws Throwable {
+        this.client.unlockFailsOn = "b";
+
+        String result = this.executor.execute(request(false, "a", "b", "c"), () -> "ok");
+
+        // The failed release is logged. It does not replace the result of the action.
+        assertThat(result).isEqualTo("ok");
+        assertThat(this.client.events).containsExactly("lock:a", "lock:b", "lock:c",
+                "unlock:c", "unlock-failed:b", "unlock:a");
+    }
+
+    @Test
+    void aFailedReleaseDoesNotHideTheFailureOfTheAction() {
+        this.client.unlockFailsOn = "a";
+
+        assertThatThrownBy(() -> this.executor.execute(request(false, "a"), () -> {
+            throw new IllegalStateException("action failed");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("action failed");
+    }
+
     private Object work() {
         this.client.events.add("work");
         return null;

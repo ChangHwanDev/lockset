@@ -1,8 +1,10 @@
 package io.github.changhwandev.lockset;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import io.github.changhwandev.lockset.LockSetExceptions.LockSetUnavailableException;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -21,6 +23,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class LockSetAutoConfigurationTest {
+
+    /** The key that ship(List.of("A-1")) locks with the default prefix. */
+    private static final String KEY = "lockset:stock:A-1";
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class))
@@ -84,6 +89,128 @@ class LockSetAutoConfigurationTest {
         });
     }
 
+    @Test
+    void locksWhenTheBeanIsCalledThroughItsInterface() {
+        this.runner.run(context -> {
+            context.getBean(Warehouse.class).receive(List.of("B-2", "A-1"));
+
+            assertThat(context.getBean(EventLog.class).entries).containsExactly(
+                    "lock:lockset:stock:A-1", "lock:lockset:stock:B-2", "work",
+                    "unlock:lockset:stock:B-2", "unlock:lockset:stock:A-1");
+        });
+    }
+
+    @Test
+    void leavesMethodsWithoutTheAnnotationAlone() {
+        this.runner.run(context -> {
+            context.getBean(ShipmentService.class).count();
+
+            assertThat(context.getBean(EventLog.class).entries).containsExactly("work");
+        });
+    }
+
+    @Test
+    void waitsThreeSecondsAndRenewsAutomaticallyWhenNothingIsConfigured() {
+        this.runner.run(context -> {
+            context.getBean(ShipmentService.class).ship(List.of("A-1"));
+
+            RecordingKeyLockClient client = context.getBean(RecordingKeyLockClient.class);
+            // The client is given what is left of the wait time, which is a little under the setting.
+            assertThat(client.waits.get(KEY)).isBetween(Duration.ofSeconds(2), Duration.ofSeconds(3));
+            assertThat(client.leases.get(KEY)).isEqualTo(Duration.ZERO);
+        });
+    }
+
+    @Test
+    void takesTheWaitAndLeaseFromTheProperties() {
+        this.runner.withPropertyValues("lockset.wait=7s", "lockset.lease=20s").run(context -> {
+            context.getBean(ShipmentService.class).ship(List.of("A-1"));
+
+            RecordingKeyLockClient client = context.getBean(RecordingKeyLockClient.class);
+            assertThat(client.waits.get(KEY)).isBetween(Duration.ofSeconds(6), Duration.ofSeconds(7));
+            assertThat(client.leases.get(KEY)).isEqualTo(Duration.ofSeconds(20));
+        });
+    }
+
+    @Test
+    void annotationOverridesTheWaitAndLeaseFromTheProperties() {
+        this.runner.withPropertyValues("lockset.wait=7s", "lockset.lease=20s").run(context -> {
+            context.getBean(ShipmentService.class).shipWithItsOwnTimes(List.of("A-1"));
+
+            RecordingKeyLockClient client = context.getBean(RecordingKeyLockClient.class);
+            assertThat(client.waits.get(KEY)).isBetween(Duration.ofMillis(1000), Duration.ofMillis(1500));
+            assertThat(client.leases.get(KEY)).isEqualTo(Duration.ofMillis(4000));
+        });
+    }
+
+    @Test
+    void zeroOnTheAnnotationIsUsedAsItIsInsteadOfTheProperties() {
+        this.runner.withPropertyValues("lockset.wait=7s", "lockset.lease=20s").run(context -> {
+            context.getBean(ShipmentService.class).shipWithoutWaiting(List.of("A-1"));
+
+            RecordingKeyLockClient client = context.getBean(RecordingKeyLockClient.class);
+            assertThat(client.waits.get(KEY)).isEqualTo(Duration.ZERO);
+            assertThat(client.leases.get(KEY)).isEqualTo(Duration.ZERO);
+        });
+    }
+
+    @Test
+    void putsTheConfiguredPrefixBeforeEveryKey() {
+        this.runner.withPropertyValues("lockset.key-prefix=warehouse").run(context -> {
+            context.getBean(ShipmentService.class).ship(List.of("A-1"));
+
+            assertThat(context.getBean(EventLog.class).entries).containsExactly(
+                    "lock:warehouse:stock:A-1", "work", "unlock:warehouse:stock:A-1");
+        });
+    }
+
+    @Test
+    void refusesToRunByDefaultWhenTheStoreIsDown() {
+        this.runner.run(context -> {
+            context.getBean(RecordingKeyLockClient.class).storeFailsOn = KEY;
+            ShipmentService service = context.getBean(ShipmentService.class);
+
+            assertThatThrownBy(() -> service.ship(List.of("A-1"))).isInstanceOf(LockSetUnavailableException.class);
+
+            assertThat(context.getBean(EventLog.class).entries).isEmpty();
+        });
+    }
+
+    @Test
+    void runsWithoutLocksWhenThePropertyAllowsIt() {
+        this.runner.withPropertyValues("lockset.on-redis-failure=fail-open").run(context -> {
+            context.getBean(RecordingKeyLockClient.class).storeFailsOn = KEY;
+
+            context.getBean(ShipmentService.class).ship(List.of("A-1"));
+
+            assertThat(context.getBean(EventLog.class).entries).containsExactly("work");
+        });
+    }
+
+    @Test
+    void annotationCanAllowRunningWithoutLocks() {
+        this.runner.run(context -> {
+            context.getBean(RecordingKeyLockClient.class).storeFailsOn = KEY;
+
+            context.getBean(ShipmentService.class).shipEvenWithoutLocks(List.of("A-1"));
+
+            assertThat(context.getBean(EventLog.class).entries).containsExactly("work");
+        });
+    }
+
+    @Test
+    void annotationCanForbidRunningWithoutLocks() {
+        this.runner.withPropertyValues("lockset.on-redis-failure=fail-open").run(context -> {
+            context.getBean(RecordingKeyLockClient.class).storeFailsOn = KEY;
+            ShipmentService service = context.getBean(ShipmentService.class);
+
+            assertThatThrownBy(() -> service.shipOnlyWithLocks(List.of("A-1")))
+                    .isInstanceOf(LockSetUnavailableException.class);
+
+            assertThat(context.getBean(EventLog.class).entries).isEmpty();
+        });
+    }
+
     static class EventLog {
         final List<String> entries = new CopyOnWriteArrayList<>();
     }
@@ -104,6 +231,51 @@ class LockSetAutoConfigurationTest {
         @LockSet(keys = "#barcodes", namespace = "stock")
         @Transactional
         public void shipInTransaction(List<String> barcodes) {
+            this.log.entries.add("work");
+        }
+
+        @LockSet(keys = "#barcodes", namespace = "stock", waitMillis = 1500, leaseMillis = 4000)
+        public void shipWithItsOwnTimes(List<String> barcodes) {
+            this.log.entries.add("work");
+        }
+
+        @LockSet(keys = "#barcodes", namespace = "stock", waitMillis = 0, leaseMillis = 0)
+        public void shipWithoutWaiting(List<String> barcodes) {
+            this.log.entries.add("work");
+        }
+
+        @LockSet(keys = "#barcodes", namespace = "stock", onRedisFailure = RedisFailurePolicy.FAIL_OPEN)
+        public void shipEvenWithoutLocks(List<String> barcodes) {
+            this.log.entries.add("work");
+        }
+
+        @LockSet(keys = "#barcodes", namespace = "stock", onRedisFailure = RedisFailurePolicy.FAIL_CLOSED)
+        public void shipOnlyWithLocks(List<String> barcodes) {
+            this.log.entries.add("work");
+        }
+
+        public void count() {
+            this.log.entries.add("work");
+        }
+    }
+
+    public interface Warehouse {
+
+        void receive(List<String> barcodes);
+    }
+
+    /** The annotation is on the implementation, and callers hold the interface. */
+    public static class DefaultWarehouse implements Warehouse {
+
+        private final EventLog log;
+
+        DefaultWarehouse(EventLog log) {
+            this.log = log;
+        }
+
+        @Override
+        @LockSet(keys = "#barcodes", namespace = "stock")
+        public void receive(List<String> barcodes) {
             this.log.entries.add("work");
         }
     }
@@ -148,7 +320,7 @@ class LockSetAutoConfigurationTest {
         }
 
         @Bean
-        KeyLockClient keyLockClient(EventLog log) {
+        RecordingKeyLockClient keyLockClient(EventLog log) {
             return new RecordingKeyLockClient(log.entries);
         }
 
@@ -160,6 +332,11 @@ class LockSetAutoConfigurationTest {
         @Bean
         ShipmentService shipmentService(EventLog log) {
             return new ShipmentService(log);
+        }
+
+        @Bean
+        Warehouse warehouse(EventLog log) {
+            return new DefaultWarehouse(log);
         }
     }
 }

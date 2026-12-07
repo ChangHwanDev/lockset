@@ -285,9 +285,86 @@ class LockSetRedisIntegrationTest {
         }
     }
 
+    @Test
+    void returnsTheResultOfTheActionWhenRedisGoesDownWhileTheLocksAreHeld() throws Throwable {
+        try (RedisProxy proxy = RedisProxy.inFrontOf(ADDRESS)) {
+            RedissonClient throughProxy = Redisson.create(redisConfigThrough(proxy));
+            try {
+                String result = executorOn(throughProxy).execute(request(Duration.ofSeconds(1), "A", "B"), () -> {
+                    assertThat(instanceB.getLock(key("A")).isLocked()).isTrue();
+                    proxy.cut();
+                    return "done";
+                });
+
+                // The locks could not be released. That is logged, and the caller still gets the result.
+                assertThat(result).isEqualTo("done");
+            }
+            finally {
+                throughProxy.shutdown();
+            }
+        }
+
+        // Nobody renews the locks any more. Redis drops them when they expire, and the next caller
+        // gets in.
+        assertThat(executorB.execute(request(Duration.ofSeconds(10), "A", "B"), () -> "next caller ran"))
+                .isEqualTo("next caller ran");
+    }
+
+    @Test
+    void refusesToRunWhenRedisGoesDownPartWayThroughTheSet() throws Throwable {
+        AtomicBoolean ran = new AtomicBoolean();
+
+        try (RedisProxy proxy = RedisProxy.inFrontOf(ADDRESS)) {
+            RedissonClient throughProxy = Redisson.create(redisConfigThrough(proxy));
+            try {
+                KeyLockClient redisson = new RedissonKeyLockClient(() -> throughProxy);
+                // Redis goes down after A has been acquired and before B is asked for.
+                KeyLockClient losingRedisAtB = new KeyLockClient() {
+                    @Override
+                    public boolean tryLock(String key, Duration wait, Duration lease) throws InterruptedException {
+                        if (key.equals(key("B"))) {
+                            proxy.cut();
+                        }
+                        return redisson.tryLock(key, wait, lease);
+                    }
+
+                    @Override
+                    public void unlock(String key) {
+                        redisson.unlock(key);
+                    }
+                };
+
+                assertThatThrownBy(() -> new LockSetExecutor(losingRedisAtB).execute(
+                        request(Duration.ofSeconds(1), "A", "B"), () -> {
+                            ran.set(true);
+                            return null;
+                        })).isInstanceOf(LockSetUnavailableException.class).hasCauseInstanceOf(LockStoreException.class);
+
+                assertThat(ran).isFalse();
+            }
+            finally {
+                throughProxy.shutdown();
+            }
+        }
+
+        // A was taken before Redis went away and could not be given back. It expires on its own.
+        assertThat(executorB.execute(request(Duration.ofSeconds(10), "A"), () -> "next caller ran"))
+                .isEqualTo("next caller ran");
+    }
+
     private static Config redisConfig() {
         Config config = new Config();
         config.useSingleServer().setAddress(ADDRESS).setDatabase(DATABASE);
+        return config;
+    }
+
+    /** Reaches Redis through the proxy and gives up quickly once the proxy has been cut. */
+    private static Config redisConfigThrough(RedisProxy proxy) {
+        Config config = new Config();
+        // A lock that is no longer renewed expires 1.5s after its last renewal.
+        config.setLockWatchdogTimeout(1500);
+        config.useSingleServer().setAddress(proxy.address()).setDatabase(DATABASE)
+                .setConnectTimeout(500).setTimeout(500).setRetryAttempts(0);
         return config;
     }
 
