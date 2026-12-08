@@ -39,13 +39,12 @@ public class LockSetInterceptor implements MethodInterceptor {
         if (lockSet == null) {
             return invocation.proceed();
         }
-        LockSetProperties defaults = this.properties.get();
         List<String> keys = this.keyResolver.get().resolve(lockSet, method, invocation.getArguments(), target);
-        Duration wait = (lockSet.waitMillis() >= 0 ? Duration.ofMillis(lockSet.waitMillis()) : defaults.getWait());
-        Duration lease = (lockSet.leaseMillis() >= 0 ? Duration.ofMillis(lockSet.leaseMillis()) : defaults.getLease());
-        RedisFailurePolicy policy = (lockSet.onRedisFailure() != RedisFailurePolicy.DEFAULT
-                ? lockSet.onRedisFailure() : defaults.getOnRedisFailure());
-        LockSetRequest request = new LockSetRequest(keys, wait, lease, policy == RedisFailurePolicy.FAIL_OPEN);
+        // A negative value on the annotation means it was left unset.
+        Duration wait = (lockSet.waitMillis() >= 0 ? Duration.ofMillis(lockSet.waitMillis()) : null);
+        Duration lease = (lockSet.leaseMillis() >= 0 ? Duration.ofMillis(lockSet.leaseMillis()) : null);
+        LockSetRequest request = LockSetRequest.of(keys, wait, lease, lockSet.onRedisFailure(),
+                this.properties.get());
         return this.executor.get().execute(request, invocation::proceed);
     }
 }

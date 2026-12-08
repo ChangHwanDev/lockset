@@ -1,1 +1,2 @@
 io.github.changhwandev.lockset.LockSetAutoConfiguration
+io.github.changhwandev.lockset.LockSetDisabledAutoConfiguration

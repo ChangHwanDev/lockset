@@ -33,6 +33,13 @@ public class LockSetAutoConfiguration {
         return new LockSetExecutor(keyLockClient);
     }
 
+    @Bean
+    @ConditionalOnMissingBean
+    LockSetTemplate lockSetTemplate(LockSetExecutor executor, LockSetKeyResolver keyResolver,
+            LockSetProperties properties) {
+        return new LockSetTemplate(executor, keyResolver, properties);
+    }
+
     // Bean post-processors are created before other beans. Keep this method static and fetch
     // the dependencies lazily through ObjectProvider.
     @Bean

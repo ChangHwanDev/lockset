@@ -22,4 +22,21 @@ public record LockSetRequest(Collection<String> keys, Duration waitTime, Duratio
     public List<String> sortedKeys() {
         return List.copyOf(new TreeSet<>(keys));
     }
+
+    /**
+     * Builds a request from the settings of one call, filling in what the call leaves open from
+     * the properties. The annotation and the template both go through here, so they follow the
+     * same rules.
+     *
+     * @param waitTime  null to use lockset.wait
+     * @param leaseTime null to use lockset.lease
+     * @param policy    DEFAULT to use lockset.on-redis-failure
+     */
+    static LockSetRequest of(List<String> keys, Duration waitTime, Duration leaseTime, RedisFailurePolicy policy,
+            LockSetProperties defaults) {
+        Duration wait = (waitTime != null ? waitTime : defaults.getWait());
+        Duration lease = (leaseTime != null ? leaseTime : defaults.getLease());
+        RedisFailurePolicy resolved = (policy != RedisFailurePolicy.DEFAULT ? policy : defaults.getOnRedisFailure());
+        return new LockSetRequest(keys, wait, lease, resolved == RedisFailurePolicy.FAIL_OPEN);
+    }
 }

@@ -70,17 +70,47 @@ public void allocate(Order order) { ... }
 
 SpEL에서 `#파라미터이름`을 쓰려면 `-parameters` 옵션으로 컴파일해야 합니다. Spring Boot의 Maven, Gradle 플러그인은 기본으로 켜 둡니다.
 
+### 코드 블록만 잠그기
+
+메서드의 일부에만 락이 필요하면 `LockSetTemplate`을 주입받아 씁니다. 키는 어노테이션과 같은 규칙으로 만들어지므로 `on("stock", barcodes)`는 `@LockSet(keys = "#barcodes", namespace = "stock")`과 같은 키를 잠급니다.
+
+```java
+public Receipt ship(List<String> barcodes) {
+    Order order = validate(barcodes);                                   // 락 없음
+    lockSets.on("stock", barcodes).run(() -> stock.deduct(barcodes));   // 락 안
+    return notifyShipped(order);                                        // 락 없음
+}
+```
+
+namespace 뒤의 인자는 각각 키 하나이거나, 키를 담은 Collection이나 배열입니다. namespace 없이 잠그려면 `onKeys(...)`를 쓰고, 블록의 결과를 돌려받으려면 `call(...)`을 씁니다. 대기 시간, 임대 시간, 장애 정책은 설정값을 따르고 호출마다 바꿀 수 있습니다.
+
+```java
+int left = lockSets.on("stock", barcodes)
+        .waitTime(Duration.ofMillis(1500))
+        .onRedisFailure(RedisFailurePolicy.FAIL_OPEN)
+        .call(() -> stock.deduct(barcodes));
+```
+
+어노테이션과 마찬가지로 트랜잭션은 락 안에서 시작합니다. 예를 들어 `TransactionTemplate`을 씁니다.
+
+```java
+lockSets.on("stock", barcodes).run(() ->
+        transactionTemplate.executeWithoutResult(status -> stock.deduct(barcodes)));
+```
+
+이미 시작된 트랜잭션 안에서 부르면 블록의 락은 그 트랜잭션이 끝날 때까지 유지되고, 아래 한계가 그대로 적용됩니다.
+
 ## 설정
 
 | 속성 | 기본값 | 설명 |
 |---|---|---|
-| `lockset.enabled` | `true` | `false`이면 `@LockSet`을 적용하지 않음 |
+| `lockset.enabled` | `true` | `false`이면 `@LockSet`을 적용하지 않고, `LockSetTemplate`은 락 없이 블록을 실행 |
 | `lockset.key-prefix` | `lockset` | 모든 락 키의 접두사 |
 | `lockset.wait` | `3s` | 묶음 전체를 잡는 데 쓸 수 있는 총 대기 시간 |
 | `lockset.lease` | `0` | 임대 시간. 0 이하이면 보유하는 동안 자동 연장 |
 | `lockset.on-redis-failure` | `fail-closed` | Redis에 닿지 못할 때의 동작 |
 
-`waitMillis`, `leaseMillis`, `onRedisFailure`는 어노테이션에서 메서드별로 바꿀 수 있습니다.
+어노테이션에서는 `waitMillis`, `leaseMillis`, `onRedisFailure`로 메서드별로, `LockSetTemplate`에서는 `waitTime`, `leaseTime`, `onRedisFailure`로 호출별로 바꿀 수 있습니다.
 
 락을 잡고 푸는 과정을 로그로 보려면 디버그 로그를 켭니다.
 
@@ -90,12 +120,12 @@ logging.level.io.github.changhwandev.lockset=debug
 
 ## 한계
 
-- `@LockSet`은 `@Transactional`처럼 Spring 프록시로 동작합니다. 같은 클래스 안에서 부르는 호출(`this.ship(...)`)과 private, final 메서드에는 락이 걸리지 않습니다.
+- `@LockSet`은 `@Transactional`처럼 Spring 프록시로 동작합니다. 같은 클래스 안에서 부르는 호출(`this.ship(...)`)과 private, final 메서드에는 락이 걸리지 않습니다. `LockSetTemplate`은 프록시를 거치지 않으므로 이 제약이 없습니다.
 - 락을 잡은 스레드와 푸는 스레드가 같아야 합니다. 리액티브 트랜잭션은 지원하지 않습니다.
 - 비동기 메서드는 지원하지 않습니다. `@Async`가 붙었거나 `CompletableFuture`, `Mono`를 돌려주는 메서드는 작업이 끝날 때가 아니라 메서드가 반환될 때 락이 풀립니다.
-- `@LockSet`은 트랜잭션을 시작하는 메서드에 붙이는 것을 권합니다. 이미 시작된 트랜잭션 안에서 호출하면 다음 문제가 있습니다.
+- 락은 트랜잭션이 시작되기 전에 잡는 것을 권합니다. `@LockSet`은 트랜잭션을 시작하는 메서드에 붙이고, `LockSetTemplate`은 블록 안에서 트랜잭션을 시작합니다. 이미 시작된 트랜잭션 안에서 락을 잡으면 다음 문제가 있습니다.
   - 스냅샷 격리(MySQL `REPEATABLE READ`)에서는 락을 잡은 뒤에도 락을 잡기 전 시점의 데이터를 읽을 수 있습니다. 잠금 읽기(`SELECT ... FOR UPDATE`)나 조건부 UPDATE를 함께 써야 합니다.
-  - 키 정렬은 호출 한 번 안에서만 됩니다. 두 트랜잭션이 `@LockSet` 메서드를 서로 다른 순서로 여러 번 부르면 서로 기다리다 한쪽이 시간 초과로 실패할 수 있습니다.
+  - 키 정렬은 호출 한 번 안에서만 됩니다. 두 트랜잭션이 락 묶음을 서로 다른 순서로 여러 번 잡으면 서로 기다리다 한쪽이 시간 초과로 실패할 수 있습니다.
 - 임대 시간을 직접 지정했는데 본문이 그보다 오래 걸리면 락이 먼저 만료됩니다. 키가 여러 개면 뒤쪽 키를 기다리는 동안에도 앞쪽 키의 임대 시간이 흐릅니다. 기본값(자동 연장)을 권합니다.
 - 락을 쥔 도중에 Redis에 닿지 못하게 되어도 메서드는 결과를 그대로 돌려줍니다. 해제는 실패해 로그에 남고, 호출자는 키 개수와 상관없이 Redisson 시간 초과 한 번만큼 기다립니다. 해제하지 못한 락은 스스로 만료됩니다. 임대 시간을 지정했으면 그 시간 뒤에, 자동 연장이면 Redisson의 `lockWatchdogTimeout`(기본 30초) 뒤에 만료됩니다.
 - namespace나 키에 `:`가 들어 있으면 다른 namespace와 키 조합과 충돌할 수 있습니다. 각 부분을 `:`로 이어 붙이기 때문입니다.
@@ -115,6 +145,7 @@ logging.level.io.github.changhwandev.lockset=debug
 - 같은 키를 반대 순서로 적은 요청끼리 교착에 빠지지 않는다
 - 뒤쪽 키를 못 잡으면 이미 잡은 키를 푼다
 - 트랜잭션이 커밋될 때까지 락을 쥐고 있다
+- `LockSetTemplate`으로 잠근 블록도 다른 인스턴스가 쥔 같은 키를 기다린다
 - 본문이 실행되는 동안 락이 자동 연장된다
 - Redis에 닿지 못하면 장애 정책대로 동작한다
 - 락을 쥔 도중에 Redis가 끊겨도 메서드 결과는 바뀌지 않고, 키가 몇 개든 시간 초과 한 번만큼만 늦어진다

@@ -29,7 +29,7 @@ class LockSetAutoConfigurationTest {
     private static final String KEY = "lockset:stock:A-1";
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
-            .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class))
+            .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class, LockSetDisabledAutoConfiguration.class))
             .withUserConfiguration(TestConfig.class);
 
     @Test
@@ -91,6 +91,69 @@ class LockSetAutoConfigurationTest {
     }
 
     @Test
+    void templateLocksTheSameKeysAsTheAnnotation() {
+        this.runner.withPropertyValues("lockset.key-prefix=warehouse").run(context -> {
+            EventLog log = context.getBean(EventLog.class);
+            context.getBean(ShipmentService.class).ship(List.of("A-1"));
+            List<String> byAnnotation = List.copyOf(log.entries);
+            log.entries.clear();
+
+            context.getBean(LockSetTemplate.class).on("stock", List.of("A-1")).run(() -> log.entries.add("work"));
+
+            assertThat(log.entries).containsExactlyElementsOf(byAnnotation)
+                    .containsExactly("lock:warehouse:stock:A-1", "work", "unlock:warehouse:stock:A-1");
+        });
+    }
+
+    @Test
+    void templateCanStartATransactionInsideTheLocks() {
+        this.runner.run(context -> {
+            EventLog log = context.getBean(EventLog.class);
+            TransactionTemplate transaction = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+
+            context.getBean(LockSetTemplate.class).on("stock", "A-1")
+                    .run(() -> transaction.executeWithoutResult(status -> log.entries.add("work")));
+
+            assertThat(log.entries).containsExactly(
+                    "lock:lockset:stock:A-1", "begin", "work", "commit", "unlock:lockset:stock:A-1");
+        });
+    }
+
+    @Test
+    void templateInsideATransactionHoldsTheLocksUntilItCommits() {
+        this.runner.run(context -> {
+            EventLog log = context.getBean(EventLog.class);
+            LockSetTemplate lockSets = context.getBean(LockSetTemplate.class);
+
+            new TransactionTemplate(context.getBean(PlatformTransactionManager.class)).executeWithoutResult(
+                    status -> lockSets.on("stock", "A-1").run(() -> log.entries.add("work")));
+
+            assertThat(log.entries).containsExactly(
+                    "begin", "lock:lockset:stock:A-1", "work", "commit", "unlock:lockset:stock:A-1");
+        });
+    }
+
+    @Test
+    void templateRunsWithoutLocksWhenDisabledByProperty() {
+        this.runner.withPropertyValues("lockset.enabled=false").run(context -> {
+            EventLog log = context.getBean(EventLog.class);
+
+            context.getBean(LockSetTemplate.class).on("stock", "A-1").run(() -> log.entries.add("work"));
+
+            assertThat(log.entries).containsExactly("work");
+        });
+    }
+
+    @Test
+    void keepsATemplateThatTheApplicationRegistered() {
+        LockSetTemplate own = LockSetTemplate.withoutLocks();
+        this.runner.withBean(LockSetTemplate.class, () -> own)
+                .run(context -> assertThat(context.getBean(LockSetTemplate.class)).isSameAs(own));
+        this.runner.withPropertyValues("lockset.enabled=false").withBean(LockSetTemplate.class, () -> own)
+                .run(context -> assertThat(context.getBean(LockSetTemplate.class)).isSameAs(own));
+    }
+
+    @Test
     void locksWhenTheBeanIsCalledThroughItsInterface() {
         this.runner.run(context -> {
             context.getBean(Warehouse.class).receive(List.of("B-2", "A-1"));
@@ -115,7 +178,7 @@ class LockSetAutoConfigurationTest {
     @Test
     void refusesToStartWithoutARedissonClient() {
         new ApplicationContextRunner()
-                .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class))
+                .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class, LockSetDisabledAutoConfiguration.class))
                 .run(context -> assertThat(context).getFailure().isInstanceOf(IllegalStateException.class)
                         .hasMessageContaining("RedissonClient"));
     }
@@ -123,7 +186,7 @@ class LockSetAutoConfigurationTest {
     @Test
     void startsWithoutConnectingWhenARedissonClientIsDefined() {
         new ApplicationContextRunner()
-                .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class))
+                .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class, LockSetDisabledAutoConfiguration.class))
                 .withBean(RedissonClient.class, () -> {
                     throw new AssertionError("the check must not create the client");
                 }, definition -> definition.setLazyInit(true))
@@ -133,7 +196,7 @@ class LockSetAutoConfigurationTest {
     @Test
     void startsWithoutARedissonClientWhenAnotherKeyLockClientIsRegistered() {
         new ApplicationContextRunner()
-                .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class))
+                .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class, LockSetDisabledAutoConfiguration.class))
                 .withBean(KeyLockClient.class, RecordingKeyLockClient::new)
                 .run(context -> assertThat(context).hasNotFailed());
     }
@@ -141,7 +204,7 @@ class LockSetAutoConfigurationTest {
     @Test
     void startsWithoutARedissonClientWhenDisabled() {
         new ApplicationContextRunner()
-                .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class))
+                .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class, LockSetDisabledAutoConfiguration.class))
                 .withPropertyValues("lockset.enabled=false")
                 .run(context -> assertThat(context).hasNotFailed());
     }

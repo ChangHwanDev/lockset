@@ -8,7 +8,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "lockset")
 public class LockSetProperties {
 
-    /** Whether @LockSet is applied. */
+    /** Whether locks are taken. When false, @LockSet is not applied and LockSetTemplate runs blocks without locks. */
     private boolean enabled = true;
 
     /** Prefix placed before every lock key. */

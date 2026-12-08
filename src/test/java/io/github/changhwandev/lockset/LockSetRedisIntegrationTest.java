@@ -131,6 +131,23 @@ class LockSetRedisIntegrationTest {
     }
 
     @Test
+    void templateWaitsForTheSameKeysHeldByAnotherInstance() throws Throwable {
+        LockSetProperties properties = new LockSetProperties();
+        LockSetTemplate lockSets = new LockSetTemplate(executorB, new LockSetKeyResolver(PREFIX), properties);
+        Duration shortWait = Duration.ofMillis(300);
+
+        try (Holder holder = Holder.start(executorA, request(Duration.ofSeconds(5), "stock:B-2"))) {
+            assertThatThrownBy(() -> lockSets.on("stock", List.of("A-1", "B-2")).waitTime(shortWait).call(() -> "ran"))
+                    .isInstanceOfSatisfying(LockSetAcquisitionException.class,
+                            ex -> assertThat(ex.getFailedKey()).isEqualTo(key("stock:B-2")));
+            assertThat(instanceA.getLock(key("stock:A-1")).isLocked()).isFalse();
+        }
+
+        assertThat(lockSets.on("stock", List.of("A-1", "B-2")).waitTime(shortWait).call(() -> bothLocked()))
+                .isTrue();
+    }
+
+    @Test
     void releasesTheKeysAlreadyTakenWhenALaterKeyIsBusy() throws Throwable {
         AtomicBoolean ran = new AtomicBoolean();
 

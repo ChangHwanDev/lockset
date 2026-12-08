@@ -70,17 +70,47 @@ public void allocate(Order order) { ... }
 
 Using `#parameterName` in SpEL requires compiling with `-parameters`. The Spring Boot Maven and Gradle plugins turn it on by default.
 
+### Locking a block of code
+
+When only part of a method needs the locks, inject `LockSetTemplate`. Keys follow the same rules as the annotation, so `on("stock", barcodes)` locks the same keys as `@LockSet(keys = "#barcodes", namespace = "stock")`.
+
+```java
+public Receipt ship(List<String> barcodes) {
+    Order order = validate(barcodes);                                   // no locks
+    lockSets.on("stock", barcodes).run(() -> stock.deduct(barcodes));   // locked
+    return notifyShipped(order);                                        // no locks
+}
+```
+
+Each argument after the namespace is one key, or a Collection or array of keys. Use `onKeys(...)` for keys without a namespace, and `call(...)` to return the result of the block. The wait time, lease time and failure policy come from the properties and can be set per call:
+
+```java
+int left = lockSets.on("stock", barcodes)
+        .waitTime(Duration.ofMillis(1500))
+        .onRedisFailure(RedisFailurePolicy.FAIL_OPEN)
+        .call(() -> stock.deduct(barcodes));
+```
+
+As with the annotation, start the transaction inside the locks, for example with `TransactionTemplate`:
+
+```java
+lockSets.on("stock", barcodes).run(() ->
+        transactionTemplate.executeWithoutResult(status -> stock.deduct(barcodes)));
+```
+
+Called inside a transaction that has already begun, the block keeps its locks until that transaction completes, and the limitations below apply.
+
 ## Configuration
 
 | Property | Default | Description |
 |---|---|---|
-| `lockset.enabled` | `true` | `@LockSet` is not applied when `false` |
+| `lockset.enabled` | `true` | When `false`, `@LockSet` is not applied and `LockSetTemplate` runs blocks without locks |
 | `lockset.key-prefix` | `lockset` | Prefix of every lock key |
 | `lockset.wait` | `3s` | Total time allowed for acquiring the whole set |
 | `lockset.lease` | `0` | Lease time. Zero or negative renews automatically while held |
 | `lockset.on-redis-failure` | `fail-closed` | Behavior when Redis cannot be reached |
 
-`waitMillis`, `leaseMillis` and `onRedisFailure` can be overridden per method on the annotation.
+`waitMillis`, `leaseMillis` and `onRedisFailure` can be overridden per method on the annotation, and `waitTime`, `leaseTime` and `onRedisFailure` per call on `LockSetTemplate`.
 
 To see every lock being taken and released, turn on debug logging:
 
@@ -90,12 +120,12 @@ logging.level.io.github.changhwandev.lockset=debug
 
 ## Limitations
 
-- `@LockSet` works through a Spring proxy, like `@Transactional`. A call from inside the same class (`this.ship(...)`) and private or final methods are not locked.
+- `@LockSet` works through a Spring proxy, like `@Transactional`. A call from inside the same class (`this.ship(...)`) and private or final methods are not locked. `LockSetTemplate` does not go through a proxy and has no such restriction.
 - The thread that acquires the locks must be the one that releases them. Reactive transactions are not supported.
 - Asynchronous methods are not supported. With `@Async`, or a method that returns a `CompletableFuture` or `Mono`, the locks are released when the method returns, not when the work finishes.
-- Prefer putting `@LockSet` on the method that starts the transaction. When it is called inside a transaction that has already begun:
+- Take the locks before the transaction begins: put `@LockSet` on the method that starts the transaction, or start the transaction inside a `LockSetTemplate` block. When locks are taken inside a transaction that has already begun:
   - under snapshot isolation (MySQL `REPEATABLE READ`) the transaction may keep reading data from before it got the lock, so use a locking read (`SELECT ... FOR UPDATE`) or a conditional update as well
-  - keys are sorted within one call only, so two transactions that call `@LockSet` methods several times in different orders can still wait on each other until one times out
+  - keys are sorted within one call only, so two transactions that take lock sets several times in different orders can still wait on each other until one times out
 - If you set a lease time and the method runs longer than that, the lock expires first. With several keys, the lease of an earlier key keeps running while a later key is being waited for. The default (automatic renewal) is recommended.
 - If Redis becomes unreachable while the locks are held, the method still returns its result. The release fails and is logged, and the caller waits for one Redisson timeout, however many keys there are. Locks that could not be released expire on their own: after the lease time, or with automatic renewal after Redisson's `lockWatchdogTimeout` (30 seconds by default).
 - A namespace or key that contains `:` can collide with another namespace and key pair, because the parts are joined with `:`.
@@ -115,6 +145,7 @@ The integration tests use two Redisson clients as two application instances and 
 - callers naming the same keys in opposite order do not deadlock
 - keys already taken are released when a later key is busy
 - the locks are held until the transaction has committed
+- a block locked with `LockSetTemplate` waits for the same keys held by another instance
 - the locks are renewed for as long as the action runs
 - an unreachable Redis is handled according to the failure policy
 - losing Redis while the locks are held does not change the result of the method, and delays it by one timeout however many keys are held
