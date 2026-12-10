@@ -24,7 +24,7 @@ Joining the keys into one lock key is not enough either. It only excludes reques
 
 So each component needs its own lock, and that leads to these problems:
 
-- When two requests take the same components in different orders, each waits for a lock the other holds until both time out.
+- When two requests take the same components in different orders, each waits for a lock the other holds, and both are stuck until one of them gives up.
 - When a request fails after taking only some of the locks and does not release them, it blocks other requests too.
 - The code that takes and releases locks gets mixed into the business logic.
 
