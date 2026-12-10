@@ -22,6 +22,19 @@ import org.springframework.util.StringUtils;
  */
 public class LockSetKeyResolver {
 
+    /** Whether a class keeps Object.toString(). Looked up once per class. */
+    private static final ClassValue<Boolean> USES_OBJECT_TO_STRING = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            try {
+                return type.getMethod("toString").getDeclaringClass() == Object.class;
+            }
+            catch (NoSuchMethodException ex) {
+                return false;
+            }
+        }
+    };
+
     private final ExpressionParser parser = new SpelExpressionParser();
 
     private final ParameterNameDiscoverer parameterNames = new DefaultParameterNameDiscoverer();
@@ -84,8 +97,18 @@ public class LockSetKeyResolver {
         }
     }
 
-    /** An empty key would make unrelated callers contend for the same lock, so it is rejected. */
+    /**
+     * An empty key would make unrelated callers contend for the same lock, so it is rejected. So is
+     * a value whose class keeps Object.toString(), such as an entity passed in place of its id: its
+     * key would differ for every instance, and two callers for the same thing would not exclude
+     * each other.
+     */
     private String requireKey(String source, Object value) {
+        if (value != null && USES_OBJECT_TO_STRING.get(value.getClass())) {
+            throw new IllegalArgumentException("Lock key comes from Object.toString() of "
+                    + value.getClass().getName() + ", which differs for each instance. Comes from " + source
+                    + ". Pass a value that names what to lock, such as an id");
+        }
         String key = (value != null ? value.toString() : null);
         if (!StringUtils.hasText(key)) {
             throw new IllegalArgumentException("Lock key is empty. Comes from " + source);

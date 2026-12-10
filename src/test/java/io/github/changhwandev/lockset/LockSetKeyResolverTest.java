@@ -80,6 +80,53 @@ class LockSetKeyResolverTest {
                 .hasMessageContaining("#barcodes");
     }
 
+    @Test
+    void rejectsAValueThatKeepsObjectToString() {
+        assertThatThrownBy(() -> resolve(this.resolver, "allocateEntity", new Entity("O-9")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Object.toString()")
+                .hasMessageContaining(Entity.class.getName())
+                .hasMessageContaining("#entity")
+                .hasMessageContaining("id");
+    }
+
+    @Test
+    void rejectsACollectionElementThatKeepsObjectToString() {
+        assertThatThrownBy(() -> resolve(this.resolver, "allocateEntities", List.of(new Entity("O-9"))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Object.toString()")
+                .hasMessageContaining("#entities");
+    }
+
+    @Test
+    void rejectsAnArrayElementThatKeepsObjectToString() {
+        assertThatThrownBy(() -> resolve(this.resolver, "allocateEntityArray",
+                (Object) new Entity[] {new Entity("O-9")}))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Object.toString()")
+                .hasMessageContaining("#entities");
+    }
+
+    @Test
+    void rejectsAnArrayNestedInACollection() {
+        assertThatThrownBy(() -> resolve(this.resolver, "shipAnything", List.of(new long[] {7L})))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Object.toString()");
+    }
+
+    @Test
+    void acceptsRecordsEnumsAndNumbers() {
+        assertThat(resolve(this.resolver, "shipAnything", List.of(new Barcode("A-1"), Zone.NORTH, 7L, 'x')))
+                .containsExactly("lockset:stock:Barcode[value=A-1]", "lockset:stock:NORTH", "lockset:stock:7",
+                        "lockset:stock:x");
+    }
+
+    @Test
+    void acceptsAClassThatInheritsAToStringOtherThanObjects() {
+        assertThat(resolve(this.resolver, "shipAnything", List.of(new SpecialBarcode("A-1"))))
+                .containsExactly("lockset:stock:A-1");
+    }
+
     private static List<String> resolve(LockSetKeyResolver resolver, String methodName, Object... arguments) {
         Method method = Arrays.stream(Shipping.class.getDeclaredMethods())
                 .filter(candidate -> candidate.getName().equals(methodName))
@@ -113,8 +160,62 @@ class LockSetKeyResolverTest {
         @LockSet(keys = "#barcode")
         void shipWithoutNamespace(String barcode) {
         }
+
+        @LockSet(keys = "#entity", namespace = "stock")
+        void allocateEntity(Entity entity) {
+        }
+
+        @LockSet(keys = "#entities", namespace = "stock")
+        void allocateEntities(List<Entity> entities) {
+        }
+
+        @LockSet(keys = "#entities", namespace = "stock")
+        void allocateEntityArray(Entity[] entities) {
+        }
+
+        @LockSet(keys = "#values", namespace = "stock")
+        void shipAnything(List<Object> values) {
+        }
     }
 
     public record Order(String id, List<String> barcodes) {
+    }
+
+    /** Like a JPA entity without toString: its key would be Entity@1b6d3586. */
+    static class Entity {
+
+        final String id;
+
+        Entity(String id) {
+            this.id = id;
+        }
+    }
+
+    public record Barcode(String value) {
+    }
+
+    enum Zone {
+        NORTH
+    }
+
+    static class PlainBarcode {
+
+        private final String value;
+
+        PlainBarcode(String value) {
+            this.value = value;
+        }
+
+        @Override
+        public String toString() {
+            return this.value;
+        }
+    }
+
+    static class SpecialBarcode extends PlainBarcode {
+
+        SpecialBarcode(String value) {
+            super(value);
+        }
     }
 }

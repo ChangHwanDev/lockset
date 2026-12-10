@@ -192,6 +192,16 @@ class LockSetTemplateTest {
     }
 
     @Test
+    void rejectsAKeyThatKeepsObjectToStringBeforeLockingAnything() {
+        assertThatThrownBy(() -> this.template.on("stock", "A-1", new Object()).run(() -> { }))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Object.toString()")
+                .hasMessageContaining("key argument 2");
+
+        assertThat(this.client.events).isEmpty();
+    }
+
+    @Test
     void rejectsACallWithoutKeys() {
         assertThatThrownBy(() -> this.template.on("stock"))
                 .isInstanceOf(IllegalArgumentException.class);
