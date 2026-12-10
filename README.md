@@ -30,6 +30,27 @@ So each component needs its own lock, and that leads to these problems:
 
 lockset handles only this part. The lock itself (waiting, automatic expiry renewal, reentrancy) is Redisson's [`RLock`](https://github.com/redisson/redisson), used as is.
 
+## When to use it
+
+A distributed lock does not replace the database. Check first whether the database alone is enough.
+
+**The database is enough** when there is one database, the rows to protect already exist, and the transaction is short. Use a locking read (`SELECT ... FOR UPDATE`), a conditional update (`UPDATE stock SET qty = qty - ? WHERE id = ? AND qty >= ?`) or optimistic locking (`@Version`). A Redis lock adds nothing there but a round trip.
+
+**A distributed lock helps** when:
+
+- **there is no row to lock.** Say stock is computed by summing a ledger of movements, and reserving stock inserts a row. Two requests can both read enough stock and both insert, because `FOR UPDATE` locks the rows that were read, not the row about to be inserted (write skew). Under `READ COMMITTED` there are no gap locks to stop it either.
+- the resource is outside the database, such as an external API or another system with no locking of its own
+- the data spans more than one database
+- the work under the lock includes slow steps, such as a call to another service, and holding a database lock and connection for that long would hurt
+- many requests contend for the same few rows. Taken before the transaction, the lock makes them wait in Redis rather than while holding a database connection.
+
+**Use it in two layers.** The lock is the first line: it keeps concurrent requests apart in the normal case. Keep a last line in the database, such as a unique constraint or an idempotency key, for the cases a lock cannot cover (see [Limitations](#limitations)).
+
+Two settings move the risk elsewhere:
+
+- With automatic renewal (the default), a method that hangs while the JVM stays alive keeps its locks renewed, and every other request for those keys times out. Put timeouts on the slow calls inside it.
+- `FAIL_OPEN` runs the method without locks when Redis cannot be reached. Use it only when the database keeps the data correct on its own and the lock only reduces contention.
+
 ## Rules
 
 1. **Acquire in sorted order.** Keys are de-duplicated and acquired one by one in sorted order. Every request acquires in the same order, so no two requests wait on each other.
@@ -62,6 +83,8 @@ Maven:
 A `RedissonClient` bean is required. Use `redisson-spring-boot-starter` or register one yourself.
 
 Keys are given as SpEL. When an expression evaluates to a Collection or an array, a lock is taken for each element.
+
+A key is the `toString()` of the value, so pass the id rather than the object. A value whose class keeps `Object.toString()`, such as an entity without one, is rejected with `IllegalArgumentException`, because `Order@1b6d3586` would differ for each instance and the same order would not be locked against itself.
 
 ```java
 @LockSet(keys = {"#order.id", "#order.barcodes"}, namespace = "stock", waitMillis = 1500)
