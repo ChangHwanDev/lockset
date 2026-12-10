@@ -14,7 +14,7 @@ public void ship(List<String> barcodes) {
 }
 ```
 
-> **Status: early version (0.2.0).** The core behavior is covered by unit tests and by integration tests against a real Redis 7.
+> **Status: early version (0.2.1).** The core behavior is covered by unit tests and by integration tests against a real Redis 7.
 
 ## Why
 
@@ -24,7 +24,7 @@ Joining the keys into one lock key is not enough either. It only excludes reques
 
 So each component needs its own lock, and that leads to these problems:
 
-- When two requests take the same components in different orders, each holds half and waits for the other until both fail.
+- When two requests take the same components in different orders, each waits for a lock the other holds until both time out.
 - When a request fails after taking only some of the locks and does not release them, it blocks other requests too.
 - The code that takes and releases locks gets mixed into the business logic.
 
@@ -67,7 +67,7 @@ The artifact is on Maven Central.
 Gradle:
 
 ```groovy
-implementation 'io.github.changhwandev:lockset-spring-boot-starter:0.2.0'
+implementation 'io.github.changhwandev:lockset-spring-boot-starter:0.2.1'
 ```
 
 Maven:
@@ -76,7 +76,7 @@ Maven:
 <dependency>
     <groupId>io.github.changhwandev</groupId>
     <artifactId>lockset-spring-boot-starter</artifactId>
-    <version>0.2.0</version>
+    <version>0.2.1</version>
 </dependency>
 ```
 

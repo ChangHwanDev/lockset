@@ -14,7 +14,7 @@ public void ship(List<String> barcodes) {
 }
 ```
 
-> **상태: 초기 버전(0.2.0).** 핵심 동작은 단위 테스트와 실제 Redis 7을 쓰는 통합 테스트로 확인했습니다.
+> **상태: 초기 버전(0.2.1).** 핵심 동작은 단위 테스트와 실제 Redis 7을 쓰는 통합 테스트로 확인했습니다.
 
 ## 왜 만들었나
 
@@ -24,7 +24,7 @@ public void ship(List<String> barcodes) {
 
 그래서 구성품마다 락을 따로 잡아야 하는데, 그러면 다음 문제가 생깁니다.
 
-- 두 요청이 같은 구성품들을 서로 다른 순서로 잡으면, 각자 절반씩 쥔 채 상대를 기다리다 둘 다 실패한다
+- 두 요청이 같은 구성품을 서로 다른 순서로 잡으면, 상대가 쥔 락을 서로 기다리다 둘 다 대기 시간을 넘겨 실패한다
 - 일부만 잡은 채 실패했을 때 이미 잡은 락을 풀어 주지 않으면 다른 요청까지 막힌다
 - 락을 잡는 코드와 푸는 코드가 업무 로직에 섞인다
 
@@ -67,7 +67,7 @@ Maven Central에 올라가 있습니다.
 Gradle:
 
 ```groovy
-implementation 'io.github.changhwandev:lockset-spring-boot-starter:0.2.0'
+implementation 'io.github.changhwandev:lockset-spring-boot-starter:0.2.1'
 ```
 
 Maven:
@@ -76,7 +76,7 @@ Maven:
 <dependency>
     <groupId>io.github.changhwandev</groupId>
     <artifactId>lockset-spring-boot-starter</artifactId>
-    <version>0.2.0</version>
+    <version>0.2.1</version>
 </dependency>
 ```
 
