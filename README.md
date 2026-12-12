@@ -14,7 +14,7 @@ public void ship(List<String> barcodes) {
 }
 ```
 
-> **Status: early version (0.2.1).** The core behavior is covered by unit tests and by integration tests against a real Redis 7.
+> **Status: early version (0.2.2).** The core behavior is covered by unit tests and by integration tests against a real Redis 7.
 
 ## Why
 
@@ -67,7 +67,7 @@ The artifact is on Maven Central.
 Gradle:
 
 ```groovy
-implementation 'io.github.changhwandev:lockset-spring-boot-starter:0.2.1'
+implementation 'io.github.changhwandev:lockset-spring-boot-starter:0.2.2'
 ```
 
 Maven:
@@ -76,7 +76,7 @@ Maven:
 <dependency>
     <groupId>io.github.changhwandev</groupId>
     <artifactId>lockset-spring-boot-starter</artifactId>
-    <version>0.2.1</version>
+    <version>0.2.2</version>
 </dependency>
 ```
 
