@@ -1,6 +1,7 @@
 package io.github.changhwandev.lockset;
 
 import java.lang.reflect.Method;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 
@@ -115,6 +116,22 @@ class LockSetKeyResolverTest {
     }
 
     @Test
+    void rejectsAnIterableThatIsNotACollection() {
+        // A Path iterates over the names in it. Taken as elements, data/a.txt would lock "data"
+        // and "a.txt" instead of the file.
+        assertThatThrownBy(() -> resolve(this.resolver, "shipValue", Path.of("data", "a.txt")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Iterable")
+                .hasMessageContaining("#value");
+    }
+
+    @Test
+    void takesAnIterableInsideACollectionAsOneKey() {
+        assertThat(resolve(this.resolver, "shipAnything", List.of(Path.of("a.txt"))))
+                .containsExactly("lockset:stock:a.txt");
+    }
+
+    @Test
     void acceptsRecordsEnumsAndNumbers() {
         assertThat(resolve(this.resolver, "shipAnything", List.of(new Barcode("A-1"), Zone.NORTH, 7L, 'x')))
                 .containsExactly("lockset:stock:Barcode[value=A-1]", "lockset:stock:NORTH", "lockset:stock:7",
@@ -175,6 +192,10 @@ class LockSetKeyResolverTest {
 
         @LockSet(keys = "#values", namespace = "stock")
         void shipAnything(List<Object> values) {
+        }
+
+        @LockSet(keys = "#value", namespace = "stock")
+        void shipValue(Object value) {
         }
     }
 

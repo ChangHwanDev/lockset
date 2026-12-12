@@ -82,7 +82,7 @@ Maven:
 
 A `RedissonClient` bean is required. Use `redisson-spring-boot-starter` or register one yourself.
 
-Keys are given as SpEL. When an expression evaluates to a Collection or an array, a lock is taken for each element.
+Keys are given as SpEL. When an expression evaluates to a Collection or an array, a lock is taken for each element. Any other `Iterable`, such as a `java.nio.file.Path` or a lazy view over a list, is rejected with `IllegalArgumentException`, because it does not say whether it is one key or several. Pass a Collection or an array for several keys, or a String for one.
 
 A key is the `toString()` of the value, so pass the id rather than the object. A value whose class keeps `Object.toString()`, such as an entity without one, is rejected with `IllegalArgumentException`, because `Order@1b6d3586` would differ for each instance and the same order would not be locked against itself.
 

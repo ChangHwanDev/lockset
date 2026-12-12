@@ -2,6 +2,9 @@ package io.github.changhwandev.lockset;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -82,19 +85,33 @@ public class LockSetKeyResolver {
     }
 
     private void collect(String source, Object value, String base, List<String> keys) {
-        if (value instanceof Iterable<?> iterable) {
-            for (Object element : iterable) {
-                keys.add(base + requireKey(source, element));
-            }
+        for (Object element : elements(source, value)) {
+            keys.add(base + requireKey(source, element));
         }
-        else if (value != null && value.getClass().isArray()) {
-            for (Object element : ObjectUtils.toObjectArray(value)) {
-                keys.add(base + requireKey(source, element));
-            }
+    }
+
+    /**
+     * A Collection or an array stands for its elements. Any other value is one key by itself.
+     *
+     * An Iterable that is not a Collection is rejected, because it does not say which of the two it
+     * is. A java.nio.file.Path iterates over the names in it, so taking its elements would lock
+     * "data" and "a.txt" for data/a.txt. Taking toString() instead would turn a lazy view over
+     * several ids into the single key "[1, 2, 3]", which does not exclude a caller for one of them.
+     */
+    private static Collection<?> elements(String source, Object value) {
+        if (value instanceof Collection<?> collection) {
+            return collection;
         }
-        else {
-            keys.add(base + requireKey(source, value));
+        if (value != null && value.getClass().isArray()) {
+            return Arrays.asList(ObjectUtils.toObjectArray(value));
         }
+        if (value instanceof Iterable<?>) {
+            throw new IllegalArgumentException("Lock key is an Iterable that is not a Collection: "
+                    + value.getClass().getName() + ". It could stand for one key or for a key per element. "
+                    + "Comes from " + source
+                    + ". Pass a Collection or an array to lock each element, or a String to lock one key");
+        }
+        return Collections.singletonList(value);
     }
 
     /**

@@ -82,7 +82,7 @@ Maven:
 
 `RedissonClient` 빈이 필요합니다. `redisson-spring-boot-starter`를 쓰거나 직접 등록합니다.
 
-키는 SpEL로 지정합니다. 식 하나가 Collection이나 배열로 평가되면 원소마다 락을 잡습니다.
+키는 SpEL로 지정합니다. 식 하나가 Collection이나 배열로 평가되면 원소마다 락을 잡습니다. Collection이 아닌 `Iterable`(예: `java.nio.file.Path`, 리스트 위의 지연 뷰)은 키 하나인지 여러 개인지 알 수 없어서 `IllegalArgumentException`으로 거부합니다. 키가 여러 개면 Collection이나 배열로, 하나면 문자열로 넘깁니다.
 
 키는 값의 `toString()`입니다. 그래서 객체 대신 id를 넘겨야 합니다. `toString()`을 재정의하지 않아 `Object.toString()`을 그대로 쓰는 값(예: `toString()`이 없는 엔티티)은 `IllegalArgumentException`으로 거부합니다. `Order@1b6d3586` 같은 키는 인스턴스마다 달라서 같은 주문끼리도 서로 막지 못하기 때문입니다.
 
