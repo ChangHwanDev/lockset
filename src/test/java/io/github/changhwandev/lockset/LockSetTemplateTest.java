@@ -1,6 +1,7 @@
 package io.github.changhwandev.lockset;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
@@ -196,6 +197,16 @@ class LockSetTemplateTest {
         assertThatThrownBy(() -> this.template.on("stock", "A-1", new Object()).run(() -> { }))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Object.toString()")
+                .hasMessageContaining("key argument 2");
+
+        assertThat(this.client.events).isEmpty();
+    }
+
+    @Test
+    void rejectsAnIterableThatIsNotACollectionBeforeLockingAnything() {
+        assertThatThrownBy(() -> this.template.on("stock", "A-1", Path.of("data", "a.txt")).run(() -> { }))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Iterable")
                 .hasMessageContaining("key argument 2");
 
         assertThat(this.client.events).isEmpty();

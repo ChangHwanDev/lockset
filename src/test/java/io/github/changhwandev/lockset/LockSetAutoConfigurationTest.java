@@ -13,11 +13,8 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.AbstractPlatformTransactionManager;
-import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,9 +25,11 @@ class LockSetAutoConfigurationTest {
     /** The key that ship(List.of("A-1")) locks with the default prefix. */
     private static final String KEY = "lockset:stock:A-1";
 
-    private final ApplicationContextRunner runner = new ApplicationContextRunner()
-            .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class, LockSetDisabledAutoConfiguration.class))
-            .withUserConfiguration(TestConfig.class);
+    /** The auto-configurations alone, with no bean of the application. */
+    private final ApplicationContextRunner bare = new ApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class, LockSetDisabledAutoConfiguration.class));
+
+    private final ApplicationContextRunner runner = this.bare.withUserConfiguration(TestConfig.class);
 
     @Test
     void annotatedMethodRunsWithKeysLockedInSortedOrder() {
@@ -177,16 +176,13 @@ class LockSetAutoConfigurationTest {
 
     @Test
     void refusesToStartWithoutARedissonClient() {
-        new ApplicationContextRunner()
-                .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class, LockSetDisabledAutoConfiguration.class))
-                .run(context -> assertThat(context).getFailure().isInstanceOf(IllegalStateException.class)
-                        .hasMessageContaining("RedissonClient"));
+        this.bare.run(context -> assertThat(context).getFailure().isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("RedissonClient"));
     }
 
     @Test
     void startsWithoutConnectingWhenARedissonClientIsDefined() {
-        new ApplicationContextRunner()
-                .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class, LockSetDisabledAutoConfiguration.class))
+        this.bare
                 .withBean(RedissonClient.class, () -> {
                     throw new AssertionError("the check must not create the client");
                 }, definition -> definition.setLazyInit(true))
@@ -195,17 +191,13 @@ class LockSetAutoConfigurationTest {
 
     @Test
     void startsWithoutARedissonClientWhenAnotherKeyLockClientIsRegistered() {
-        new ApplicationContextRunner()
-                .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class, LockSetDisabledAutoConfiguration.class))
-                .withBean(KeyLockClient.class, RecordingKeyLockClient::new)
+        this.bare.withBean(KeyLockClient.class, RecordingKeyLockClient::new)
                 .run(context -> assertThat(context).hasNotFailed());
     }
 
     @Test
     void startsWithoutARedissonClientWhenDisabled() {
-        new ApplicationContextRunner()
-                .withConfiguration(AutoConfigurations.of(LockSetAutoConfiguration.class, LockSetDisabledAutoConfiguration.class))
-                .withPropertyValues("lockset.enabled=false")
+        this.bare.withPropertyValues("lockset.enabled=false")
                 .run(context -> assertThat(context).hasNotFailed());
     }
 
@@ -389,36 +381,6 @@ class LockSetAutoConfigurationTest {
         }
     }
 
-    /** Transaction manager that records the order of transaction boundaries, without a database. */
-    static class RecordingTransactionManager extends AbstractPlatformTransactionManager {
-
-        private final EventLog log;
-
-        RecordingTransactionManager(EventLog log) {
-            this.log = log;
-        }
-
-        @Override
-        protected Object doGetTransaction() {
-            return new Object();
-        }
-
-        @Override
-        protected void doBegin(Object transaction, TransactionDefinition definition) {
-            this.log.entries.add("begin");
-        }
-
-        @Override
-        protected void doCommit(DefaultTransactionStatus status) {
-            this.log.entries.add("commit");
-        }
-
-        @Override
-        protected void doRollback(DefaultTransactionStatus status) {
-            this.log.entries.add("rollback");
-        }
-    }
-
     @Configuration(proxyBeanMethods = false)
     @EnableTransactionManagement
     static class TestConfig {
@@ -435,7 +397,7 @@ class LockSetAutoConfigurationTest {
 
         @Bean
         RecordingTransactionManager transactionManager(EventLog log) {
-            return new RecordingTransactionManager(log);
+            return new RecordingTransactionManager(log.entries::add);
         }
 
         @Bean

@@ -31,11 +31,8 @@ import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.AbstractPlatformTransactionManager;
-import org.springframework.transaction.support.DefaultTransactionStatus;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -196,25 +193,21 @@ class LockSetRedisIntegrationTest {
 
                     assertThat(context.getBean(Probe.class).observations).containsExactly(
                             "begin locked=true", "work locked=true", "commit locked=true");
-                    assertThat(instanceB.getLock(PREFIX + ":stock:A-1").isLocked()).isFalse();
-                    assertThat(instanceB.getLock(PREFIX + ":stock:B-2").isLocked()).isFalse();
+                    assertThat(instanceB.getLock(key("stock:A-1")).isLocked()).isFalse();
+                    assertThat(instanceB.getLock(key("stock:B-2")).isLocked()).isFalse();
                 });
     }
 
     @Test
     void renewsTheLocksForAsLongAsTheActionRuns() throws Throwable {
         // Without renewal the lock would expire after the watchdog timeout (1.5s).
-        RedissonClient shortWatchdog = Redisson.create(redisConfig().setLockWatchdogTimeout(1500));
-        try {
-            boolean stillLocked = executorOn(shortWatchdog).execute(request(Duration.ofSeconds(1), "A"), () -> {
+        try (Client shortWatchdog = Client.create(redisConfig().setLockWatchdogTimeout(1500))) {
+            boolean stillLocked = shortWatchdog.executor().execute(request(Duration.ofSeconds(1), "A"), () -> {
                 Thread.sleep(4000);
                 return instanceB.getLock(key("A")).isLocked();
             });
 
             assertThat(stillLocked).isTrue();
-        }
-        finally {
-            shortWatchdog.shutdown();
         }
     }
 
@@ -272,53 +265,40 @@ class LockSetRedisIntegrationTest {
 
     @Test
     void refusesToRunWhenRedisCannotBeReached() throws Exception {
-        RedissonClient unreachable = Redisson.create(unreachableRedisConfig());
-        try {
+        try (Client unreachable = Client.create(unreachableRedisConfig())) {
             AtomicBoolean ran = new AtomicBoolean();
 
-            assertThatThrownBy(() -> executorOn(unreachable).execute(request(Duration.ofSeconds(1), "A", "B"), () -> {
+            assertThatThrownBy(() -> unreachable.executor().execute(request(Duration.ofSeconds(1), "A", "B"), () -> {
                 ran.set(true);
                 return null;
             })).isInstanceOf(LockSetUnavailableException.class).hasCauseInstanceOf(LockStoreException.class);
 
             assertThat(ran).isFalse();
         }
-        finally {
-            unreachable.shutdown();
-        }
     }
 
     @Test
     void runsWithoutLocksWhenRedisCannotBeReachedAndThePolicyIsFailOpen() throws Throwable {
-        RedissonClient unreachable = Redisson.create(unreachableRedisConfig());
-        try {
+        try (Client unreachable = Client.create(unreachableRedisConfig())) {
             LockSetRequest failOpen = new LockSetRequest(List.of(key("A"), key("B")), Duration.ofSeconds(1),
                     Duration.ZERO, true);
 
-            assertThat(executorOn(unreachable).execute(failOpen, () -> "ran")).isEqualTo("ran");
-        }
-        finally {
-            unreachable.shutdown();
+            assertThat(unreachable.executor().execute(failOpen, () -> "ran")).isEqualTo("ran");
         }
     }
 
     @Test
     void returnsTheResultOfTheActionWhenRedisGoesDownWhileTheLocksAreHeld() throws Throwable {
-        try (RedisProxy proxy = RedisProxy.inFrontOf(ADDRESS)) {
-            RedissonClient throughProxy = Redisson.create(redisConfigThrough(proxy));
-            try {
-                String result = executorOn(throughProxy).execute(request(Duration.ofSeconds(1), "A", "B"), () -> {
-                    assertThat(instanceB.getLock(key("A")).isLocked()).isTrue();
-                    proxy.cut();
-                    return "done";
-                });
+        try (RedisProxy proxy = RedisProxy.inFrontOf(ADDRESS);
+                Client throughProxy = Client.create(redisConfigThrough(proxy))) {
+            String result = throughProxy.executor().execute(request(Duration.ofSeconds(1), "A", "B"), () -> {
+                assertThat(instanceB.getLock(key("A")).isLocked()).isTrue();
+                proxy.cut();
+                return "done";
+            });
 
-                // The locks could not be released. That is logged, and the caller still gets the result.
-                assertThat(result).isEqualTo("done");
-            }
-            finally {
-                throughProxy.shutdown();
-            }
+            // The locks could not be released. That is logged, and the caller still gets the result.
+            assertThat(result).isEqualTo("done");
         }
 
         // Nobody renews the locks any more. Redis drops them when they expire, and the next caller
@@ -331,37 +311,32 @@ class LockSetRedisIntegrationTest {
     void refusesToRunWhenRedisGoesDownPartWayThroughTheSet() throws Throwable {
         AtomicBoolean ran = new AtomicBoolean();
 
-        try (RedisProxy proxy = RedisProxy.inFrontOf(ADDRESS)) {
-            RedissonClient throughProxy = Redisson.create(redisConfigThrough(proxy));
-            try {
-                KeyLockClient redisson = new RedissonKeyLockClient(() -> throughProxy);
-                // Redis goes down after A has been acquired and before B is asked for.
-                KeyLockClient losingRedisAtB = new KeyLockClient() {
-                    @Override
-                    public boolean tryLock(String key, Duration wait, Duration lease) throws InterruptedException {
-                        if (key.equals(key("B"))) {
-                            proxy.cut();
-                        }
-                        return redisson.tryLock(key, wait, lease);
+        try (RedisProxy proxy = RedisProxy.inFrontOf(ADDRESS);
+                Client throughProxy = Client.create(redisConfigThrough(proxy))) {
+            KeyLockClient redisson = new RedissonKeyLockClient(throughProxy::redisson);
+            // Redis goes down after A has been acquired and before B is asked for.
+            KeyLockClient losingRedisAtB = new KeyLockClient() {
+                @Override
+                public boolean tryLock(String key, Duration wait, Duration lease) throws InterruptedException {
+                    if (key.equals(key("B"))) {
+                        proxy.cut();
                     }
+                    return redisson.tryLock(key, wait, lease);
+                }
 
-                    @Override
-                    public void unlock(String key) {
-                        redisson.unlock(key);
-                    }
-                };
+                @Override
+                public void unlock(String key) {
+                    redisson.unlock(key);
+                }
+            };
 
-                assertThatThrownBy(() -> new LockSetExecutor(losingRedisAtB).execute(
-                        request(Duration.ofSeconds(1), "A", "B"), () -> {
-                            ran.set(true);
-                            return null;
-                        })).isInstanceOf(LockSetUnavailableException.class).hasCauseInstanceOf(LockStoreException.class);
+            assertThatThrownBy(() -> new LockSetExecutor(losingRedisAtB).execute(
+                    request(Duration.ofSeconds(1), "A", "B"), () -> {
+                        ran.set(true);
+                        return null;
+                    })).isInstanceOf(LockSetUnavailableException.class).hasCauseInstanceOf(LockStoreException.class);
 
-                assertThat(ran).isFalse();
-            }
-            finally {
-                throughProxy.shutdown();
-            }
+            assertThat(ran).isFalse();
         }
 
         // A was taken before Redis went away and could not be given back. It expires on its own.
@@ -389,24 +364,19 @@ class LockSetRedisIntegrationTest {
         String[] names = {"A", "B", "C", "D", "E", "F", "G", "H"};
         long[] stalledAt = new long[1];
 
-        try (RedisProxy proxy = RedisProxy.inFrontOf(ADDRESS)) {
-            RedissonClient throughProxy = Redisson.create(redisConfigThrough(proxy));
-            try {
-                String result = executorOn(throughProxy).execute(request(Duration.ofSeconds(1), names), () -> {
-                    // Redis stops answering. Each release now runs into the 500ms response timeout.
-                    proxy.stall();
-                    stalledAt[0] = System.nanoTime();
-                    return "done";
-                });
-                Duration releasing = Duration.ofNanos(System.nanoTime() - stalledAt[0]);
+        try (RedisProxy proxy = RedisProxy.inFrontOf(ADDRESS);
+                Client throughProxy = Client.create(redisConfigThrough(proxy))) {
+            String result = throughProxy.executor().execute(request(Duration.ofSeconds(1), names), () -> {
+                // Redis stops answering. Each release now runs into the 500ms response timeout.
+                proxy.stall();
+                stalledAt[0] = System.nanoTime();
+                return "done";
+            });
+            Duration releasing = Duration.ofNanos(System.nanoTime() - stalledAt[0]);
 
-                assertThat(result).isEqualTo("done");
-                // Released one after another, eight keys would take eight timeouts: four seconds.
-                assertThat(releasing).isLessThan(Duration.ofSeconds(2));
-            }
-            finally {
-                throughProxy.shutdown();
-            }
+            assertThat(result).isEqualTo("done");
+            // Released one after another, eight keys would take eight timeouts: four seconds.
+            assertThat(releasing).isLessThan(Duration.ofSeconds(2));
         }
 
         // The releases never reached Redis. The locks expire on their own.
@@ -458,8 +428,7 @@ class LockSetRedisIntegrationTest {
     }
 
     private static boolean bothLocked() {
-        return instanceB.getLock(PREFIX + ":stock:A-1").isLocked()
-                && instanceB.getLock(PREFIX + ":stock:B-2").isLocked();
+        return instanceB.getLock(key("stock:A-1")).isLocked() && instanceB.getLock(key("stock:B-2")).isLocked();
     }
 
     @FunctionalInterface
@@ -534,6 +503,23 @@ class LockSetRedisIntegrationTest {
         }
     }
 
+    /** A Redisson client that one test creates for itself. It is shut down when the test leaves the block. */
+    private record Client(RedissonClient redisson) implements AutoCloseable {
+
+        static Client create(Config config) {
+            return new Client(Redisson.create(config));
+        }
+
+        LockSetExecutor executor() {
+            return executorOn(this.redisson);
+        }
+
+        @Override
+        public void close() {
+            this.redisson.shutdown();
+        }
+    }
+
     /** Records, from the other instance, whether both stock keys are locked at each step. */
     static class Probe {
 
@@ -559,36 +545,6 @@ class LockSetRedisIntegrationTest {
         }
     }
 
-    /** Transaction manager without a database. It only reports when a transaction begins and commits. */
-    static class ProbingTransactionManager extends AbstractPlatformTransactionManager {
-
-        private final Probe probe;
-
-        ProbingTransactionManager(Probe probe) {
-            this.probe = probe;
-        }
-
-        @Override
-        protected Object doGetTransaction() {
-            return new Object();
-        }
-
-        @Override
-        protected void doBegin(Object transaction, TransactionDefinition definition) {
-            this.probe.observe("begin");
-        }
-
-        @Override
-        protected void doCommit(DefaultTransactionStatus status) {
-            this.probe.observe("commit");
-        }
-
-        @Override
-        protected void doRollback(DefaultTransactionStatus status) {
-            this.probe.observe("rollback");
-        }
-    }
-
     @Configuration(proxyBeanMethods = false)
     @EnableTransactionManagement
     static class TransactionalConfig {
@@ -604,8 +560,8 @@ class LockSetRedisIntegrationTest {
         }
 
         @Bean
-        ProbingTransactionManager transactionManager(Probe probe) {
-            return new ProbingTransactionManager(probe);
+        RecordingTransactionManager transactionManager(Probe probe) {
+            return new RecordingTransactionManager(probe::observe);
         }
 
         @Bean
