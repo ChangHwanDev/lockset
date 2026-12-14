@@ -5,6 +5,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import io.github.changhwandev.lockset.LockSetExceptions.LockSetAcquisitionException;
 import io.github.changhwandev.lockset.LockSetExceptions.LockSetUnavailableException;
@@ -29,10 +30,24 @@ public class LockSetExecutor {
 
     private static final Log log = LogFactory.getLog(LockSetExecutor.class);
 
+    // Null for an executor that takes no locks.
     private final KeyLockClient client;
 
     public LockSetExecutor(KeyLockClient client) {
-        this.client = client;
+        this.client = Objects.requireNonNull(client, "client");
+    }
+
+    private LockSetExecutor() {
+        this.client = null;
+    }
+
+    /**
+     * An executor that takes no locks and only runs the action. It is what is registered when
+     * lockset.enabled is false, so that @LockSet, LockSetTemplate and code that calls the executor
+     * keep working without a lock store.
+     */
+    public static LockSetExecutor withoutLocks() {
+        return new LockSetExecutor();
     }
 
     /** The action to run while the locks are held. */
@@ -42,6 +57,10 @@ public class LockSetExecutor {
     }
 
     public <T> T execute(LockSetRequest request, LockedAction<T> action) throws Throwable {
+        if (this.client == null) {
+            // No locks, so there is no lock that a transaction could have begun ahead of.
+            return action.run();
+        }
         if (!request.allowExistingTransaction() && TransactionSynchronizationManager.isActualTransactionActive()) {
             // Checked before the keys are looked at, so that a call from inside a transaction
             // fails every time, and not only when it happens to have keys to lock.
@@ -49,6 +68,8 @@ public class LockSetExecutor {
         }
         List<String> keys = request.sortedKeys();
         if (keys.isEmpty()) {
+            // An empty collection of keys names nothing to lock.
+            log.debug("No keys to lock; running without locks");
             return action.run();
         }
         Deque<String> held = acquireAll(keys, request);
@@ -142,7 +163,7 @@ public class LockSetExecutor {
     /** A wait time too long to count in nanoseconds (about 292 years) means "as long as it takes". */
     private static long toNanos(Duration wait) {
         try {
-            return Math.max(wait.toNanos(), 0);
+            return wait.toNanos();
         }
         catch (ArithmeticException ex) {
             return Long.MAX_VALUE;

@@ -15,9 +15,15 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Role;
 
-/** Registers the beans that make @LockSet work once the dependency is added. */
+/**
+ * Registers the beans that make @LockSet and LockSetTemplate work once the dependency is added.
+ *
+ * Only the executor depends on lockset.enabled. The one registered here takes the locks, and the
+ * one in LockSetDisabledAutoConfiguration takes none. The key resolver, the template and the
+ * advice on @LockSet methods are the same either way, so a key that would be rejected is rejected
+ * whether or not locks are taken.
+ */
 @AutoConfiguration
-@ConditionalOnProperty(prefix = "lockset", name = "enabled", havingValue = "true", matchIfMissing = true)
 @EnableConfigurationProperties(LockSetProperties.class)
 public class LockSetAutoConfiguration {
 
@@ -25,12 +31,6 @@ public class LockSetAutoConfiguration {
     @ConditionalOnMissingBean
     LockSetKeyResolver lockSetKeyResolver(LockSetProperties properties) {
         return new LockSetKeyResolver(properties.getKeyPrefix());
-    }
-
-    @Bean
-    @ConditionalOnMissingBean
-    LockSetExecutor lockSetExecutor(KeyLockClient keyLockClient) {
-        return new LockSetExecutor(keyLockClient);
     }
 
     @Bean
@@ -51,16 +51,29 @@ public class LockSetAutoConfiguration {
                 new LockSetInterceptor(executor::getObject, keyResolver::getObject, properties::getObject));
     }
 
+    /** The beans that take locks. Left out when lockset.enabled is false. */
     @Configuration(proxyBeanMethods = false)
-    @ConditionalOnClass(RedissonClient.class)
-    static class RedissonConfiguration {
+    @ConditionalOnProperty(prefix = "lockset", name = "enabled", havingValue = "true", matchIfMissing = true)
+    static class LockingConfiguration {
 
-        // The RedissonClient is looked up on the first lock request, so this does not depend on
-        // the ordering of Redisson's own auto-configuration.
         @Bean
-        @ConditionalOnMissingBean(KeyLockClient.class)
-        KeyLockClient redissonKeyLockClient(ObjectProvider<RedissonClient> redisson, ListableBeanFactory beanFactory) {
-            return new CheckedRedissonKeyLockClient(redisson, beanFactory);
+        @ConditionalOnMissingBean
+        LockSetExecutor lockSetExecutor(KeyLockClient keyLockClient) {
+            return new LockSetExecutor(keyLockClient);
+        }
+
+        @Configuration(proxyBeanMethods = false)
+        @ConditionalOnClass(RedissonClient.class)
+        static class RedissonConfiguration {
+
+            // The RedissonClient is looked up on the first lock request, so this does not depend
+            // on the ordering of Redisson's own auto-configuration.
+            @Bean
+            @ConditionalOnMissingBean(KeyLockClient.class)
+            KeyLockClient redissonKeyLockClient(ObjectProvider<RedissonClient> redisson,
+                    ListableBeanFactory beanFactory) {
+                return new CheckedRedissonKeyLockClient(redisson, beanFactory);
+            }
         }
     }
 

@@ -27,6 +27,10 @@ public @interface LockSet {
     /**
      * SpEL expressions that produce the keys to lock. Each expression evaluates to a single
      * value, or to a Collection or array of values. Examples: "#barcodes", "#order.id".
+     *
+     * A key is the toString() of its value, so a value that keeps Object.toString(), and an
+     * Iterable that is not a Collection, are rejected with IllegalArgumentException. An empty
+     * Collection or array adds no key, and with no key at all the method runs without locks.
      */
     String[] keys();
 

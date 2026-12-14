@@ -288,6 +288,13 @@ class LockSetTemplateTest {
         assertThat(this.client.events).isEmpty();
     }
 
+    @Test
+    void templateWithoutLocksStillChecksTheKeys() {
+        assertThatThrownBy(() -> LockSetTemplate.withoutLocks().on("stock", new Object()).run(() -> { }))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Object.toString()");
+    }
+
     /** The method is never invoked. Only its annotation and parameter names are read. */
     static class Shipping {
 

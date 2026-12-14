@@ -145,6 +145,54 @@ class LockSetAutoConfigurationTest {
     }
 
     @Test
+    void stillChecksTheKeysWhenDisabledByProperty() {
+        // So that a test running without locks finds a key that would fail once they are on.
+        this.runner.withPropertyValues("lockset.enabled=false").run(context -> {
+            ShipmentService service = context.getBean(ShipmentService.class);
+            LockSetTemplate lockSets = context.getBean(LockSetTemplate.class);
+
+            assertThatThrownBy(() -> service.ship(List.of(" ")))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Lock key is empty");
+            assertThatThrownBy(() -> lockSets.on("stock", new Object()).run(() -> { }))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Object.toString()");
+
+            assertThat(context.getBean(EventLog.class).entries).isEmpty();
+        });
+    }
+
+    @Test
+    void doesNotRejectATransactionWhenDisabledByProperty() {
+        // Without locks there is nothing for the transaction to have begun ahead of.
+        this.runner.withPropertyValues("lockset.enabled=false").run(context -> {
+            ShipmentService service = context.getBean(ShipmentService.class);
+            new TransactionTemplate(context.getBean(PlatformTransactionManager.class))
+                    .executeWithoutResult(status -> service.ship(List.of("A-1")));
+
+            assertThat(context.getBean(EventLog.class).entries).containsExactly("begin", "work", "commit");
+        });
+    }
+
+    @Test
+    void executorCanStillBeInjectedWhenDisabledByProperty() {
+        this.runner.withPropertyValues("lockset.enabled=false").run(context -> {
+            EventLog log = context.getBean(EventLog.class);
+            LockSetRequest request = new LockSetRequest(List.of(KEY), Duration.ofSeconds(1), Duration.ZERO, false);
+
+            context.getBean(LockSetExecutor.class).execute(request, () -> log.entries.add("work"));
+
+            assertThat(log.entries).containsExactly("work");
+        });
+    }
+
+    @Test
+    void refusesToStartWithANegativeWait() {
+        this.runner.withPropertyValues("lockset.wait=-1s").run(context -> assertThat(context).getFailure()
+                .rootCause().hasMessageContaining("lockset.wait must not be negative"));
+    }
+
+    @Test
     void templateLocksTheSameKeysAsTheAnnotation() {
         this.runner.withPropertyValues("lockset.key-prefix=warehouse").run(context -> {
             EventLog log = context.getBean(EventLog.class);

@@ -9,7 +9,7 @@ import java.util.TreeSet;
  * The set of locks to hold for one execution.
  *
  * @param keys                     the keys to lock; order and duplicates do not matter
- * @param waitTime                 total time allowed for acquiring every key
+ * @param waitTime                 total time allowed for acquiring every key; must not be negative
  * @param leaseTime                lease time; zero or negative renews automatically
  * @param failOpen                 whether to proceed without locks when the store cannot be reached
  * @param allowExistingTransaction whether the locks may be taken inside a transaction that has
@@ -17,6 +17,16 @@ import java.util.TreeSet;
  */
 public record LockSetRequest(Collection<String> keys, Duration waitTime, Duration leaseTime, boolean failOpen,
         boolean allowExistingTransaction) {
+
+    /**
+     * Every request is built here, whether it comes from the annotation, the template or the
+     * properties, so a negative wait time is refused in one place.
+     */
+    public LockSetRequest {
+        if (waitTime.isNegative()) {
+            throw new IllegalArgumentException("Wait time must not be negative: " + waitTime);
+        }
+    }
 
     /** A request that is rejected inside a transaction that has already begun. */
     public LockSetRequest(Collection<String> keys, Duration waitTime, Duration leaseTime, boolean failOpen) {

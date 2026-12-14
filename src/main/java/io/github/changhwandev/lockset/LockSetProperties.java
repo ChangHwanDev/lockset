@@ -8,13 +8,16 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "lockset")
 public class LockSetProperties {
 
-    /** Whether locks are taken. When false, @LockSet is not applied and LockSetTemplate runs blocks without locks. */
+    /**
+     * Whether locks are taken. When false, @LockSet methods and LockSetTemplate blocks run without
+     * locks and no lock store is needed. Keys are still resolved and checked.
+     */
     private boolean enabled = true;
 
     /** Prefix placed before every lock key. */
     private String keyPrefix = "lockset";
 
-    /** Total time allowed for acquiring every key of a set. */
+    /** Total time allowed for acquiring every key of a set. Zero does not wait. Must not be negative. */
     private Duration wait = Duration.ofSeconds(3);
 
     /** Lease time. Zero or negative renews the lock automatically while it is held. */
@@ -47,6 +50,9 @@ public class LockSetProperties {
     }
 
     public void setWait(Duration wait) {
+        if (wait.isNegative()) {
+            throw new IllegalArgumentException("lockset.wait must not be negative: " + wait);
+        }
         this.wait = wait;
     }
 

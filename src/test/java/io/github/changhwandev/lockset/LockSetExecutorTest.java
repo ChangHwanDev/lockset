@@ -126,6 +126,24 @@ class LockSetExecutorTest {
     }
 
     @Test
+    void rejectsANegativeWaitTime() {
+        assertThatThrownBy(() -> new LockSetRequest(List.of("a"), Duration.ofSeconds(-1), Duration.ZERO, false))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("negative");
+    }
+
+    @Test
+    void executorWithoutLocksOnlyRunsTheActionEvenInsideATransaction() throws Throwable {
+        insideTransaction(() -> assertThat(LockSetExecutor.withoutLocks().execute(request(false, "a"), () -> "ok"))
+                .isEqualTo("ok"));
+    }
+
+    @Test
+    void refusesAMissingClientRatherThanTakingNoLocks() {
+        assertThatThrownBy(() -> new LockSetExecutor(null)).isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
     void runsActionWithoutLocksWhenThereAreNoKeys() throws Throwable {
         this.executor.execute(request(false), this::work);
 

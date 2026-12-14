@@ -20,7 +20,6 @@ import java.util.function.Supplier;
  */
 public class LockSetTemplate {
 
-    // All three are null for a template that runs actions without locks.
     private final LockSetExecutor executor;
 
     private final LockSetKeyResolver keyResolver;
@@ -33,25 +32,26 @@ public class LockSetTemplate {
         this.defaults = Objects.requireNonNull(defaults, "defaults");
     }
 
-    private LockSetTemplate() {
-        this.executor = null;
-        this.keyResolver = null;
-        this.defaults = null;
-    }
-
     /**
-     * A template that runs every action at once, without taking locks. It is what is registered
-     * when lockset.enabled is false, so that code using the template keeps working.
+     * A template that runs every action at once, without taking locks, for example in a test of
+     * code that uses the template. The keys are still checked, as they are when lockset.enabled is
+     * false.
      */
     public static LockSetTemplate withoutLocks() {
-        return new LockSetTemplate();
+        LockSetProperties defaults = new LockSetProperties();
+        return new LockSetTemplate(LockSetExecutor.withoutLocks(), new LockSetKeyResolver(defaults.getKeyPrefix()),
+                defaults);
     }
 
     /**
      * Starts a call that locks the given keys under a namespace.
      *
      * @param namespace placed before each key, as {@code namespace} on the annotation; empty or null for none
-     * @param keys      the keys; each one is a single value, or a Collection or array of values
+     * @param keys      the keys; each one is a single value, or a Collection or array of values. A
+     *                  key is the toString() of its value, so a value that keeps Object.toString(),
+     *                  and an Iterable that is not a Collection, are rejected with
+     *                  IllegalArgumentException. An empty Collection or array adds no key, and with
+     *                  no key at all the action runs without locks
      */
     public Locks on(String namespace, Object... keys) {
         Objects.requireNonNull(keys, "keys");
@@ -132,9 +132,6 @@ public class LockSetTemplate {
         /** Runs the action while the locks are held and returns its result. */
         public <T> T call(Supplier<T> action) {
             Objects.requireNonNull(action, "action");
-            if (executor == null) {
-                return action.get();
-            }
             List<String> resolved = keyResolver.resolve(this.namespace, this.keys);
             LockSetRequest request = LockSetRequest.of(resolved, this.waitTime, this.leaseTime, this.onRedisFailure,
                     this.onExistingTransaction, defaults);

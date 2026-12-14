@@ -82,7 +82,7 @@ Maven:
 
 A `RedissonClient` bean is required. Use `redisson-spring-boot-starter` or register one yourself.
 
-Keys are given as SpEL. When an expression evaluates to a Collection or an array, a lock is taken for each element. Any other `Iterable`, such as a `java.nio.file.Path` or a lazy view over a list, is rejected with `IllegalArgumentException`, because it does not say whether it is one key or several. Pass a Collection or an array for several keys, or a String for one.
+Keys are given as SpEL. When an expression evaluates to a Collection or an array, a lock is taken for each element. Any other `Iterable`, such as a `java.nio.file.Path` or a lazy view over a list, is rejected with `IllegalArgumentException`, because it does not say whether it is one key or several. Pass a Collection or an array for several keys, or a String for one. An empty Collection or array adds no key, and when that leaves no key at all, there is nothing to lock and the method runs without locks.
 
 A key is the `toString()` of the value, so pass the id rather than the object. A value whose class keeps `Object.toString()`, such as an entity without one, is rejected with `IllegalArgumentException`, because `Order@1b6d3586` would differ for each instance and the same order would not be locked against itself.
 
@@ -127,9 +127,9 @@ A call inside a transaction that has already begun is rejected, as with the anno
 
 | Property | Default | Description |
 |---|---|---|
-| `lockset.enabled` | `true` | When `false`, `@LockSet` is not applied and `LockSetTemplate` runs blocks without locks |
+| `lockset.enabled` | `true` | When `false`, no lock is taken and Redis is not needed: `@LockSet` methods and `LockSetTemplate` blocks only run. Keys are still checked, so a test that runs without locks finds a key that would be rejected with them |
 | `lockset.key-prefix` | `lockset` | Prefix of every lock key |
-| `lockset.wait` | `3s` | Total time allowed for acquiring the whole set |
+| `lockset.wait` | `3s` | Total time allowed for acquiring the whole set. `0` does not wait. A negative value fails at startup |
 | `lockset.lease` | `0` | Lease time. Zero or negative renews automatically while held |
 | `lockset.on-redis-failure` | `fail-closed` | Behavior when Redis cannot be reached |
 | `lockset.on-existing-transaction` | `reject` | Behavior when locks are requested inside a transaction that has already begun. `allow` takes them and holds them until it completes |
@@ -147,7 +147,7 @@ logging.level.io.github.changhwandev.lockset=debug
 - `@LockSet` works through a Spring proxy, like `@Transactional`. A call from inside the same class (`this.ship(...)`) and private or final methods are not locked. `LockSetTemplate` does not go through a proxy and has no such restriction.
 - The thread that acquires the locks must be the one that releases them. Reactive transactions are not supported.
 - Asynchronous methods are not supported. With `@Async`, or a method that returns a `CompletableFuture` or `Mono`, the locks are released when the method returns, not when the work finishes.
-- Take the locks before the transaction begins: put `@LockSet` on the method that starts the transaction, or start the transaction inside a `LockSetTemplate` block. A call inside a transaction that has already begun takes no lock and throws `IllegalTransactionStateException`. It can be allowed for one method or call (`onExistingTransaction = ExistingTransactionPolicy.ALLOW`) or for all of them (`lockset.on-existing-transaction=allow`). A test that runs in a test-managed transaction (`@Transactional` on the test, `@DataJpaTest`) is inside a transaction as well, so allow it in the configuration of those tests. When it is allowed:
+- Take the locks before the transaction begins: put `@LockSet` on the method that starts the transaction, or start the transaction inside a `LockSetTemplate` block. A call inside a transaction that has already begun takes no lock and throws `IllegalTransactionStateException`. It can be allowed for one method or call (`onExistingTransaction = ExistingTransactionPolicy.ALLOW`) or for all of them (`lockset.on-existing-transaction=allow`). A test that runs in a test-managed transaction (`@Transactional` on the test, `@DataJpaTest`) is inside a transaction as well, so allow it in the configuration of those tests, or run them with `lockset.enabled=false`, where no lock is taken and this check does not apply. When it is allowed:
   - what the transaction read before the locks may have changed since, and under snapshot isolation (MySQL `REPEATABLE READ`) it keeps reading data from before it got the locks, so use a locking read (`SELECT ... FOR UPDATE`) or a conditional update as well
   - keys are sorted within one call only, so two transactions that take lock sets several times in different orders can still wait on each other until one times out
 - If you set a lease time and the method runs longer than that, the lock expires first. With several keys, the lease of an earlier key keeps running while a later key is being waited for. The default (automatic renewal) is recommended.

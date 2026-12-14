@@ -6,9 +6,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 
 /**
- * Used when lockset.enabled is false. @LockSet is then not applied, and LockSetTemplate runs its
- * actions without locks, so that code injecting the template still starts and behaves the same
- * way as annotated methods.
+ * Used when lockset.enabled is false. The executor it registers takes no locks, so @LockSet
+ * methods and LockSetTemplate blocks only run, and no lock store is needed. Everything else is
+ * registered by LockSetAutoConfiguration as usual, so keys are still resolved and checked.
  */
 @AutoConfiguration
 @ConditionalOnProperty(prefix = "lockset", name = "enabled", havingValue = "false")
@@ -16,7 +16,7 @@ public class LockSetDisabledAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    LockSetTemplate lockSetTemplate() {
-        return LockSetTemplate.withoutLocks();
+    LockSetExecutor lockSetExecutor() {
+        return LockSetExecutor.withoutLocks();
     }
 }
