@@ -44,7 +44,7 @@ public class LockSetInterceptor implements MethodInterceptor {
         Duration wait = (lockSet.waitMillis() >= 0 ? Duration.ofMillis(lockSet.waitMillis()) : null);
         Duration lease = (lockSet.leaseMillis() >= 0 ? Duration.ofMillis(lockSet.leaseMillis()) : null);
         LockSetRequest request = LockSetRequest.of(keys, wait, lease, lockSet.onRedisFailure(),
-                this.properties.get());
+                lockSet.onExistingTransaction(), this.properties.get());
         return this.executor.get().execute(request, invocation::proceed);
     }
 }

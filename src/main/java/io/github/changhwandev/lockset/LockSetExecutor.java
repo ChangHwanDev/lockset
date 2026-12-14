@@ -13,12 +13,17 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 
 import org.springframework.core.Ordered;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Acquires a set of locks, runs the action, and releases them. Can be called directly, without
  * the annotation.
+ *
+ * Inside a transaction that has already begun, the request is rejected with
+ * IllegalTransactionStateException unless it allows an existing transaction. When it does, the
+ * locks are held until that transaction completes.
  */
 public class LockSetExecutor {
 
@@ -37,6 +42,11 @@ public class LockSetExecutor {
     }
 
     public <T> T execute(LockSetRequest request, LockedAction<T> action) throws Throwable {
+        if (!request.allowExistingTransaction() && TransactionSynchronizationManager.isActualTransactionActive()) {
+            // Checked before the keys are looked at, so that a call from inside a transaction
+            // fails every time, and not only when it happens to have keys to lock.
+            throw insideExistingTransaction();
+        }
         List<String> keys = request.sortedKeys();
         if (keys.isEmpty()) {
             return action.run();
@@ -47,8 +57,8 @@ public class LockSetExecutor {
             return action.run();
         }
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            // Already inside a transaction. Releasing now would release before the commit, so
-            // hold the locks until the transaction completes.
+            // Inside a transaction that the request allows. Releasing now would release before
+            // the commit, so hold the locks until the transaction completes.
             try {
                 TransactionSynchronizationManager.registerSynchronization(new ReleaseOnCompletion(held));
             }
@@ -67,6 +77,16 @@ public class LockSetExecutor {
         finally {
             releaseAll(held);
         }
+    }
+
+    private static IllegalTransactionStateException insideExistingTransaction() {
+        String name = TransactionSynchronizationManager.getCurrentTransactionName();
+        return new IllegalTransactionStateException("Lock set requested inside a transaction that has already begun"
+                + (name != null ? ": " + name : "")
+                + ". The transaction may have read the data before the locks were taken, and under snapshot "
+                + "isolation it keeps reading from before them. Take the locks before the transaction begins, "
+                + "or set onExistingTransaction to ALLOW for this call, or lockset.on-existing-transaction=allow "
+                + "for every call");
     }
 
     /**

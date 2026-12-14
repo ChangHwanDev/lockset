@@ -57,7 +57,7 @@ lockset은 이 부분만 맡습니다. 락 자체(대기, 만료 자동 연장, 
 2. **전부 아니면 전무.** 하나라도 못 잡으면 이미 잡은 락을 풀고 메서드를 실행하지 않습니다. 대기 시간은 키마다가 아니라 묶음 전체의 예산입니다.
 3. **트랜잭션이 끝난 뒤에 푼다.**
    - 같은 메서드에 `@Transactional`이 있으면 락을 잡은 뒤 트랜잭션이 시작되고, 커밋된 뒤 락이 풀립니다.
-   - 이미 트랜잭션 안에서 호출되면 그 트랜잭션이 커밋되거나 롤백될 때까지 락을 보유합니다.
+   - 이미 시작된 트랜잭션 안에서 호출하면 기본으로 거부합니다. 락을 잡기에는 이미 늦었기 때문입니다([한계](#한계) 참고). 허용해 두었으면 그 트랜잭션이 커밋되거나 롤백될 때까지 락을 보유합니다.
 4. **Redis에 닿지 못하면 실행하지 않는다.** 기본 정책은 `FAIL_CLOSED`입니다. 락 없이 진행해도 되는 작업만 `FAIL_OPEN`으로 바꿉니다.
 
 ## 사용법
@@ -121,7 +121,7 @@ lockSets.on("stock", barcodes).run(() ->
         transactionTemplate.executeWithoutResult(status -> stock.deduct(barcodes)));
 ```
 
-이미 시작된 트랜잭션 안에서 부르면 블록의 락은 그 트랜잭션이 끝날 때까지 유지되고, 아래 한계가 그대로 적용됩니다.
+이미 시작된 트랜잭션 안에서 부르면 어노테이션과 마찬가지로 거부합니다. `onExistingTransaction(ExistingTransactionPolicy.ALLOW)`를 주면 블록이 실행되고, 락은 그 트랜잭션이 끝날 때까지 유지되며, 아래 한계가 그대로 적용됩니다.
 
 ## 설정
 
@@ -132,8 +132,9 @@ lockSets.on("stock", barcodes).run(() ->
 | `lockset.wait` | `3s` | 묶음 전체를 잡는 데 쓸 수 있는 총 대기 시간 |
 | `lockset.lease` | `0` | 임대 시간. 0 이하이면 보유하는 동안 자동 연장 |
 | `lockset.on-redis-failure` | `fail-closed` | Redis에 닿지 못할 때의 동작 |
+| `lockset.on-existing-transaction` | `reject` | 이미 시작된 트랜잭션 안에서 락을 요청할 때의 동작. `allow`이면 락을 잡고 그 트랜잭션이 끝날 때까지 보유 |
 
-어노테이션에서는 `waitMillis`, `leaseMillis`, `onRedisFailure`로 메서드별로, `LockSetTemplate`에서는 `waitTime`, `leaseTime`, `onRedisFailure`로 호출별로 바꿀 수 있습니다.
+어노테이션에서는 `waitMillis`, `leaseMillis`, `onRedisFailure`, `onExistingTransaction`으로 메서드별로, `LockSetTemplate`에서는 `waitTime`, `leaseTime`, `onRedisFailure`, `onExistingTransaction`으로 호출별로 바꿀 수 있습니다.
 
 락을 잡고 푸는 과정을 로그로 보려면 디버그 로그를 켭니다.
 
@@ -146,8 +147,8 @@ logging.level.io.github.changhwandev.lockset=debug
 - `@LockSet`은 `@Transactional`처럼 Spring 프록시로 동작합니다. 같은 클래스 안에서 부르는 호출(`this.ship(...)`)과 private, final 메서드에는 락이 걸리지 않습니다. `LockSetTemplate`은 프록시를 거치지 않으므로 이 제약이 없습니다.
 - 락을 잡은 스레드와 푸는 스레드가 같아야 합니다. 리액티브 트랜잭션은 지원하지 않습니다.
 - 비동기 메서드는 지원하지 않습니다. `@Async`가 붙었거나 `CompletableFuture`, `Mono`를 돌려주는 메서드는 작업이 끝날 때가 아니라 메서드가 반환될 때 락이 풀립니다.
-- 락은 트랜잭션이 시작되기 전에 잡는 것을 권합니다. `@LockSet`은 트랜잭션을 시작하는 메서드에 붙이고, `LockSetTemplate`은 블록 안에서 트랜잭션을 시작합니다. 이미 시작된 트랜잭션 안에서 락을 잡으면 다음 문제가 있습니다.
-  - 스냅샷 격리(MySQL `REPEATABLE READ`)에서는 락을 잡은 뒤에도 락을 잡기 전 시점의 데이터를 읽을 수 있습니다. 잠금 읽기(`SELECT ... FOR UPDATE`)나 조건부 UPDATE를 함께 써야 합니다.
+- 락은 트랜잭션이 시작되기 전에 잡아야 합니다. `@LockSet`은 트랜잭션을 시작하는 메서드에 붙이고, `LockSetTemplate`은 블록 안에서 트랜잭션을 시작합니다. 이미 시작된 트랜잭션 안에서 호출하면 락을 잡지 않고 `IllegalTransactionStateException`을 던집니다. 메서드나 호출 하나에만(`onExistingTransaction = ExistingTransactionPolicy.ALLOW`), 또는 전체에(`lockset.on-existing-transaction=allow`) 허용할 수 있습니다. 테스트를 트랜잭션으로 감싸는 테스트(`@Transactional`을 붙인 테스트, `@DataJpaTest`)도 트랜잭션 안이므로, 그런 테스트의 설정에서는 허용해 두어야 합니다. 허용하면 다음 문제가 있습니다.
+  - 락을 잡기 전에 읽은 값은 그사이 바뀌었을 수 있고, 스냅샷 격리(MySQL `REPEATABLE READ`)에서는 락을 잡은 뒤에도 락을 잡기 전 시점의 데이터를 읽습니다. 잠금 읽기(`SELECT ... FOR UPDATE`)나 조건부 UPDATE를 함께 써야 합니다.
   - 키 정렬은 호출 한 번 안에서만 됩니다. 두 트랜잭션이 락 묶음을 서로 다른 순서로 여러 번 잡으면 서로 기다리다 한쪽이 시간 초과로 실패할 수 있습니다.
 - 임대 시간을 직접 지정했는데 본문이 그보다 오래 걸리면 락이 먼저 만료됩니다. 키가 여러 개면 뒤쪽 키를 기다리는 동안에도 앞쪽 키의 임대 시간이 흐릅니다. 기본값(자동 연장)을 권합니다.
 - 락을 쥔 도중에 Redis에 닿지 못하게 되어도 메서드는 결과를 그대로 돌려줍니다. 해제는 실패해 로그에 남고, 호출자는 키 개수와 상관없이 Redisson 시간 초과 한 번만큼 기다립니다. 해제하지 못한 락은 스스로 만료됩니다. 임대 시간을 지정했으면 그 시간 뒤에, 자동 연장이면 Redisson의 `lockWatchdogTimeout`(기본 30초) 뒤에 만료됩니다.

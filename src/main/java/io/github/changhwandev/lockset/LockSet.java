@@ -14,6 +14,10 @@ import java.lang.annotation.Target;
  * are released and the method is not invoked. Locks are released after the transaction
  * completes, because releasing before the commit would let the next caller read uncommitted
  * state.
+ *
+ * The locks are meant to be taken before the transaction begins, as they are when the same
+ * method is @Transactional. A call inside a transaction that has already begun is rejected with
+ * IllegalTransactionStateException unless onExistingTransaction allows it.
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
@@ -42,4 +46,7 @@ public @interface LockSet {
 
     /** What to do when the lock store (Redis) cannot be reached. */
     RedisFailurePolicy onRedisFailure() default RedisFailurePolicy.DEFAULT;
+
+    /** What to do when the method is called inside a transaction that has already begun. */
+    ExistingTransactionPolicy onExistingTransaction() default ExistingTransactionPolicy.DEFAULT;
 }

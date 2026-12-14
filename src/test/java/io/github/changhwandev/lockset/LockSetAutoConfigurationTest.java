@@ -12,6 +12,7 @@ import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,7 +58,7 @@ class LockSetAutoConfigurationTest {
         this.runner.run(context -> {
             ShipmentService service = context.getBean(ShipmentService.class);
             new TransactionTemplate(context.getBean(PlatformTransactionManager.class))
-                    .executeWithoutResult(status -> service.ship(List.of("A-1")));
+                    .executeWithoutResult(status -> service.shipInsideATransaction(List.of("A-1")));
 
             assertThat(context.getBean(EventLog.class).entries).containsExactly(
                     "begin", "lock:lockset:stock:A-1", "work", "commit", "unlock:lockset:stock:A-1");
@@ -71,12 +72,66 @@ class LockSetAutoConfigurationTest {
             TransactionTemplate template = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
 
             assertThatThrownBy(() -> template.executeWithoutResult(status -> {
-                service.ship(List.of("A-1"));
+                service.shipInsideATransaction(List.of("A-1"));
                 throw new IllegalStateException("action failed");
             })).isInstanceOf(IllegalStateException.class);
 
             assertThat(context.getBean(EventLog.class).entries).containsExactly(
                     "begin", "lock:lockset:stock:A-1", "work", "rollback", "unlock:lockset:stock:A-1");
+        });
+    }
+
+    @Test
+    void rejectsAMethodCalledInsideATransactionThatHasAlreadyBegun() {
+        this.runner.run(context -> {
+            ShipmentService service = context.getBean(ShipmentService.class);
+            TransactionTemplate template = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+
+            assertThatThrownBy(() -> template.executeWithoutResult(status -> service.ship(List.of("A-1"))))
+                    .isInstanceOf(IllegalTransactionStateException.class)
+                    .hasMessageContaining("already begun");
+
+            assertThat(context.getBean(EventLog.class).entries).containsExactly("begin", "rollback");
+        });
+    }
+
+    @Test
+    void rejectsAMethodWithItsOwnTransactionCalledInsideAnother() {
+        this.runner.run(context -> {
+            ShipmentService service = context.getBean(ShipmentService.class);
+            TransactionTemplate template = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+
+            // The method would join the transaction of its caller, which began before the locks.
+            assertThatThrownBy(() -> template.executeWithoutResult(status -> service.shipInTransaction(List.of("A-1"))))
+                    .isInstanceOf(IllegalTransactionStateException.class);
+
+            assertThat(context.getBean(EventLog.class).entries).containsExactly("begin", "rollback");
+        });
+    }
+
+    @Test
+    void propertyCanAllowLockingInsideATransaction() {
+        this.runner.withPropertyValues("lockset.on-existing-transaction=allow").run(context -> {
+            ShipmentService service = context.getBean(ShipmentService.class);
+            new TransactionTemplate(context.getBean(PlatformTransactionManager.class))
+                    .executeWithoutResult(status -> service.ship(List.of("A-1")));
+
+            assertThat(context.getBean(EventLog.class).entries).containsExactly(
+                    "begin", "lock:lockset:stock:A-1", "work", "commit", "unlock:lockset:stock:A-1");
+        });
+    }
+
+    @Test
+    void annotationCanRejectATransactionThatThePropertyAllows() {
+        this.runner.withPropertyValues("lockset.on-existing-transaction=allow").run(context -> {
+            ShipmentService service = context.getBean(ShipmentService.class);
+            TransactionTemplate template = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+
+            assertThatThrownBy(() -> template.executeWithoutResult(
+                    status -> service.shipOnlyOutsideATransaction(List.of("A-1"))))
+                    .isInstanceOf(IllegalTransactionStateException.class);
+
+            assertThat(context.getBean(EventLog.class).entries).containsExactly("begin", "rollback");
         });
     }
 
@@ -125,7 +180,8 @@ class LockSetAutoConfigurationTest {
             LockSetTemplate lockSets = context.getBean(LockSetTemplate.class);
 
             new TransactionTemplate(context.getBean(PlatformTransactionManager.class)).executeWithoutResult(
-                    status -> lockSets.on("stock", "A-1").run(() -> log.entries.add("work")));
+                    status -> lockSets.on("stock", "A-1").onExistingTransaction(ExistingTransactionPolicy.ALLOW)
+                            .run(() -> log.entries.add("work")));
 
             assertThat(log.entries).containsExactly(
                     "begin", "lock:lockset:stock:A-1", "work", "commit", "unlock:lockset:stock:A-1");
@@ -352,6 +408,16 @@ class LockSetAutoConfigurationTest {
 
         @LockSet(keys = "#barcodes", namespace = "stock", onRedisFailure = RedisFailurePolicy.FAIL_CLOSED)
         public void shipOnlyWithLocks(List<String> barcodes) {
+            this.log.entries.add("work");
+        }
+
+        @LockSet(keys = "#barcodes", namespace = "stock", onExistingTransaction = ExistingTransactionPolicy.ALLOW)
+        public void shipInsideATransaction(List<String> barcodes) {
+            this.log.entries.add("work");
+        }
+
+        @LockSet(keys = "#barcodes", namespace = "stock", onExistingTransaction = ExistingTransactionPolicy.REJECT)
+        public void shipOnlyOutsideATransaction(List<String> barcodes) {
             this.log.entries.add("work");
         }
 

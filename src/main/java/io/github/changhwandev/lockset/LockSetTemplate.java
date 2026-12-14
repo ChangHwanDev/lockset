@@ -12,9 +12,11 @@ import java.util.function.Supplier;
  * {@code lockSets.on("stock", barcodes).waitTime(Duration.ofSeconds(1)).call(() -> deduct(barcodes))}.
  *
  * Keys are built as for the annotation: on("stock", barcodes) locks the same keys as
- * {@code @LockSet(namespace = "stock", keys = "#barcodes")}. The wait time, lease time and failure
- * policy come from the lockset properties unless set on the call. Inside a transaction that has
- * already begun, the locks are held until it completes, as with the annotation.
+ * {@code @LockSet(namespace = "stock", keys = "#barcodes")}. The wait time, lease time and the two
+ * policies come from the lockset properties unless set on the call. Start the transaction inside
+ * the block. As with the annotation, a call inside a transaction that has already begun is
+ * rejected with IllegalTransactionStateException unless onExistingTransaction allows it, and
+ * then the locks are held until that transaction completes.
  */
 public class LockSetTemplate {
 
@@ -77,6 +79,8 @@ public class LockSetTemplate {
 
         private RedisFailurePolicy onRedisFailure = RedisFailurePolicy.DEFAULT;
 
+        private ExistingTransactionPolicy onExistingTransaction = ExistingTransactionPolicy.DEFAULT;
+
         private Locks(String namespace, Object[] keys) {
             this.namespace = namespace;
             this.keys = keys;
@@ -107,6 +111,15 @@ public class LockSetTemplate {
             return this;
         }
 
+        /**
+         * What to do when the call is made inside a transaction that has already begun, instead
+         * of lockset.on-existing-transaction.
+         */
+        public Locks onExistingTransaction(ExistingTransactionPolicy policy) {
+            this.onExistingTransaction = Objects.requireNonNull(policy, "policy");
+            return this;
+        }
+
         /** Runs the action while the locks are held. */
         public void run(Runnable action) {
             Objects.requireNonNull(action, "action");
@@ -124,7 +137,7 @@ public class LockSetTemplate {
             }
             List<String> resolved = keyResolver.resolve(this.namespace, this.keys);
             LockSetRequest request = LockSetRequest.of(resolved, this.waitTime, this.leaseTime, this.onRedisFailure,
-                    defaults);
+                    this.onExistingTransaction, defaults);
             try {
                 return executor.execute(request, action::get);
             }

@@ -10,6 +10,9 @@ import io.github.changhwandev.lockset.LockSetExceptions.LockSetAcquisitionExcept
 import io.github.changhwandev.lockset.LockSetExceptions.LockSetUnavailableException;
 import org.junit.jupiter.api.Test;
 
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.support.TransactionTemplate;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -21,6 +24,10 @@ class LockSetTemplateTest {
 
     private final LockSetTemplate template = new LockSetTemplate(new LockSetExecutor(this.client),
             new LockSetKeyResolver("lockset"), this.properties);
+
+    /** Records "begin", "commit" and "rollback" among the events of the client. */
+    private final TransactionTemplate transaction = new TransactionTemplate(
+            new RecordingTransactionManager(this.client.events::add));
 
     @Test
     void locksTheKeysInSortedOrderAroundTheBlock() {
@@ -143,6 +150,48 @@ class LockSetTemplateTest {
                 .run(() -> this.client.events.add("work"));
 
         assertThat(this.client.events).containsExactly("work");
+    }
+
+    @Test
+    void rejectsACallInsideATransactionBeforeLockingAnything() {
+        assertThatThrownBy(() -> this.transaction.executeWithoutResult(
+                status -> this.template.on("stock", "A-1").run(() -> this.client.events.add("work"))))
+                .isInstanceOf(IllegalTransactionStateException.class);
+
+        assertThat(this.client.events).containsExactly("begin", "rollback");
+    }
+
+    @Test
+    void callCanAllowLockingInsideATransactionAndHoldsTheLocksUntilItCommits() {
+        this.transaction.executeWithoutResult(status -> this.template.on("stock", "A-1")
+                .onExistingTransaction(ExistingTransactionPolicy.ALLOW)
+                .run(() -> this.client.events.add("work")));
+
+        assertThat(this.client.events).containsExactly("begin", "lock:lockset:stock:A-1", "work", "commit",
+                "unlock:lockset:stock:A-1");
+    }
+
+    @Test
+    void propertiesCanAllowLockingInsideATransaction() {
+        this.properties.setOnExistingTransaction(ExistingTransactionPolicy.ALLOW);
+
+        this.transaction.executeWithoutResult(
+                status -> this.template.on("stock", "A-1").run(() -> this.client.events.add("work")));
+
+        assertThat(this.client.events).containsExactly("begin", "lock:lockset:stock:A-1", "work", "commit",
+                "unlock:lockset:stock:A-1");
+    }
+
+    @Test
+    void callCanRejectATransactionThatThePropertiesAllow() {
+        this.properties.setOnExistingTransaction(ExistingTransactionPolicy.ALLOW);
+
+        assertThatThrownBy(() -> this.transaction.executeWithoutResult(status -> this.template.on("stock", "A-1")
+                .onExistingTransaction(ExistingTransactionPolicy.REJECT)
+                .run(() -> this.client.events.add("work"))))
+                .isInstanceOf(IllegalTransactionStateException.class);
+
+        assertThat(this.client.events).containsExactly("begin", "rollback");
     }
 
     @Test

@@ -57,7 +57,7 @@ Two settings move the risk elsewhere:
 2. **All or nothing.** If any key cannot be acquired, the locks already taken are released and the method is not invoked. The wait time is a budget for the whole set, not per key.
 3. **Release after the transaction ends.**
    - If the same method is `@Transactional`, the locks are acquired before the transaction begins and released after it commits.
-   - If the method is called inside an existing transaction, the locks are held until that transaction commits or rolls back.
+   - A call inside a transaction that has already begun is rejected by default, because the locks would come too late (see [Limitations](#limitations)). When it is allowed, the locks are held until that transaction commits or rolls back.
 4. **Do not run when Redis cannot be reached.** The default policy is `FAIL_CLOSED`. Switch to `FAIL_OPEN` only for work that may run without the locks.
 
 ## Usage
@@ -121,7 +121,7 @@ lockSets.on("stock", barcodes).run(() ->
         transactionTemplate.executeWithoutResult(status -> stock.deduct(barcodes)));
 ```
 
-Called inside a transaction that has already begun, the block keeps its locks until that transaction completes, and the limitations below apply.
+A call inside a transaction that has already begun is rejected, as with the annotation. With `onExistingTransaction(ExistingTransactionPolicy.ALLOW)` the block runs and keeps its locks until that transaction completes, and the limitations below apply.
 
 ## Configuration
 
@@ -132,8 +132,9 @@ Called inside a transaction that has already begun, the block keeps its locks un
 | `lockset.wait` | `3s` | Total time allowed for acquiring the whole set |
 | `lockset.lease` | `0` | Lease time. Zero or negative renews automatically while held |
 | `lockset.on-redis-failure` | `fail-closed` | Behavior when Redis cannot be reached |
+| `lockset.on-existing-transaction` | `reject` | Behavior when locks are requested inside a transaction that has already begun. `allow` takes them and holds them until it completes |
 
-`waitMillis`, `leaseMillis` and `onRedisFailure` can be overridden per method on the annotation, and `waitTime`, `leaseTime` and `onRedisFailure` per call on `LockSetTemplate`.
+`waitMillis`, `leaseMillis`, `onRedisFailure` and `onExistingTransaction` can be overridden per method on the annotation, and `waitTime`, `leaseTime`, `onRedisFailure` and `onExistingTransaction` per call on `LockSetTemplate`.
 
 To see every lock being taken and released, turn on debug logging:
 
@@ -146,8 +147,8 @@ logging.level.io.github.changhwandev.lockset=debug
 - `@LockSet` works through a Spring proxy, like `@Transactional`. A call from inside the same class (`this.ship(...)`) and private or final methods are not locked. `LockSetTemplate` does not go through a proxy and has no such restriction.
 - The thread that acquires the locks must be the one that releases them. Reactive transactions are not supported.
 - Asynchronous methods are not supported. With `@Async`, or a method that returns a `CompletableFuture` or `Mono`, the locks are released when the method returns, not when the work finishes.
-- Take the locks before the transaction begins: put `@LockSet` on the method that starts the transaction, or start the transaction inside a `LockSetTemplate` block. When locks are taken inside a transaction that has already begun:
-  - under snapshot isolation (MySQL `REPEATABLE READ`) the transaction may keep reading data from before it got the lock, so use a locking read (`SELECT ... FOR UPDATE`) or a conditional update as well
+- Take the locks before the transaction begins: put `@LockSet` on the method that starts the transaction, or start the transaction inside a `LockSetTemplate` block. A call inside a transaction that has already begun takes no lock and throws `IllegalTransactionStateException`. It can be allowed for one method or call (`onExistingTransaction = ExistingTransactionPolicy.ALLOW`) or for all of them (`lockset.on-existing-transaction=allow`). A test that runs in a test-managed transaction (`@Transactional` on the test, `@DataJpaTest`) is inside a transaction as well, so allow it in the configuration of those tests. When it is allowed:
+  - what the transaction read before the locks may have changed since, and under snapshot isolation (MySQL `REPEATABLE READ`) it keeps reading data from before it got the locks, so use a locking read (`SELECT ... FOR UPDATE`) or a conditional update as well
   - keys are sorted within one call only, so two transactions that take lock sets several times in different orders can still wait on each other until one times out
 - If you set a lease time and the method runs longer than that, the lock expires first. With several keys, the lease of an earlier key keeps running while a later key is being waited for. The default (automatic renewal) is recommended.
 - If Redis becomes unreachable while the locks are held, the method still returns its result. The release fails and is logged, and the caller waits for one Redisson timeout, however many keys there are. Locks that could not be released expire on their own: after the lease time, or with automatic renewal after Redisson's `lockWatchdogTimeout` (30 seconds by default).

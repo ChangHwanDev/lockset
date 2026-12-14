@@ -23,6 +23,9 @@ public class LockSetProperties {
     /** Default behavior when the lock store cannot be reached. */
     private RedisFailurePolicy onRedisFailure = RedisFailurePolicy.FAIL_CLOSED;
 
+    /** Default behavior when a lock set is requested inside a transaction that has already begun. */
+    private ExistingTransactionPolicy onExistingTransaction = ExistingTransactionPolicy.REJECT;
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -61,5 +64,13 @@ public class LockSetProperties {
 
     public void setOnRedisFailure(RedisFailurePolicy onRedisFailure) {
         this.onRedisFailure = onRedisFailure;
+    }
+
+    public ExistingTransactionPolicy getOnExistingTransaction() {
+        return onExistingTransaction;
+    }
+
+    public void setOnExistingTransaction(ExistingTransactionPolicy onExistingTransaction) {
+        this.onExistingTransaction = onExistingTransaction;
     }
 }

@@ -7,8 +7,10 @@ import java.util.Map;
 
 import io.github.changhwandev.lockset.LockSetExceptions.LockSetAcquisitionException;
 import io.github.changhwandev.lockset.LockSetExceptions.LockSetUnavailableException;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -131,19 +133,55 @@ class LockSetExecutorTest {
     }
 
     @Test
+    void rejectsACallInsideATransactionBeforeLockingAnything() throws Throwable {
+        insideTransaction(() -> {
+            assertThatThrownBy(() -> this.executor.execute(request(false, "a"), this::work))
+                    .isInstanceOf(IllegalTransactionStateException.class)
+                    .hasMessageContaining("OrderService.place")
+                    .hasMessageContaining("lockset.on-existing-transaction=allow");
+
+            assertThat(this.client.events).isEmpty();
+        });
+    }
+
+    @Test
+    void rejectsACallInsideATransactionEvenWhenThereAreNoKeys() throws Throwable {
+        // Otherwise the same call would pass with an empty list and fail with a full one.
+        insideTransaction(() -> {
+            assertThatThrownBy(() -> this.executor.execute(request(false), this::work))
+                    .isInstanceOf(IllegalTransactionStateException.class);
+
+            assertThat(this.client.events).isEmpty();
+        });
+    }
+
+    @Test
     void holdsLocksUntilTransactionCompletesWhenCalledInsideTransaction() throws Throwable {
+        LockSetRequest allowed = new LockSetRequest(List.of("a"), Duration.ofSeconds(1), Duration.ZERO, false, true);
+
+        insideTransaction(() -> {
+            this.executor.execute(allowed, this::work);
+            assertThat(this.client.held).containsExactly("a");
+
+            completeTransaction();
+            assertThat(this.client.held).isEmpty();
+        });
+    }
+
+    @Test
+    void doesNotRejectAScopeThatHasSynchronizationButNoTransaction() throws Throwable {
+        // As under Propagation.SUPPORTS when the caller has no transaction: callbacks can be
+        // registered, but every statement commits on its own, so nothing read earlier is kept.
         TransactionSynchronizationManager.initSynchronization();
         try {
             this.executor.execute(request(false, "a"), this::work);
             assertThat(this.client.held).containsExactly("a");
 
-            for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
-                synchronization.afterCompletion(TransactionSynchronization.STATUS_COMMITTED);
-            }
+            completeTransaction();
             assertThat(this.client.held).isEmpty();
         }
         finally {
-            TransactionSynchronizationManager.clearSynchronization();
+            TransactionSynchronizationManager.clear();
         }
     }
 
@@ -243,6 +281,25 @@ class LockSetExecutorTest {
     private Object work() {
         this.client.events.add("work");
         return null;
+    }
+
+    /** Runs the body as if a transaction named OrderService.place had begun on this thread. */
+    private static void insideTransaction(ThrowingCallable body) throws Throwable {
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        TransactionSynchronizationManager.setCurrentTransactionName("OrderService.place");
+        try {
+            body.call();
+        }
+        finally {
+            TransactionSynchronizationManager.clear();
+        }
+    }
+
+    private static void completeTransaction() {
+        for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
+            synchronization.afterCompletion(TransactionSynchronization.STATUS_COMMITTED);
+        }
     }
 
     private static LockSetRequest request(boolean failOpen, String... keys) {
