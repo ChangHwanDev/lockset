@@ -14,7 +14,7 @@ public void ship(List<String> barcodes) {
 }
 ```
 
-> **상태: 초기 버전(0.3.0).** 핵심 동작은 단위 테스트와 실제 Redis 7을 쓰는 통합 테스트로 확인했습니다.
+> **상태: 초기 버전(0.3.1).** 핵심 동작은 단위 테스트와 실제 Redis 7을 쓰는 통합 테스트로 확인했습니다.
 
 ## 왜 만들었나
 
@@ -68,7 +68,7 @@ Maven Central에 올라가 있습니다.
 Gradle:
 
 ```groovy
-implementation 'io.github.changhwandev:lockset-spring-boot-starter:0.3.0'
+implementation 'io.github.changhwandev:lockset-spring-boot-starter:0.3.1'
 ```
 
 Maven:
@@ -77,7 +77,7 @@ Maven:
 <dependency>
     <groupId>io.github.changhwandev</groupId>
     <artifactId>lockset-spring-boot-starter</artifactId>
-    <version>0.3.0</version>
+    <version>0.3.1</version>
 </dependency>
 ```
 
