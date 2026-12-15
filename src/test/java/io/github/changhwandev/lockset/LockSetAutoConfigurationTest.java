@@ -15,7 +15,12 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -132,6 +137,87 @@ class LockSetAutoConfigurationTest {
                     .isInstanceOf(IllegalTransactionStateException.class);
 
             assertThat(context.getBean(EventLog.class).entries).containsExactly("begin", "rollback");
+        });
+    }
+
+    @Test
+    void aMethodWithANewTransactionOfItsOwnCanBeCalledInsideAnother() {
+        this.runner.run(context -> {
+            ShipmentService service = context.getBean(ShipmentService.class);
+            // REQUIRES_NEW begins after the locks, so it reads nothing from before them.
+            new TransactionTemplate(context.getBean(PlatformTransactionManager.class))
+                    .executeWithoutResult(status -> service.shipInANewTransaction(List.of("A-1")));
+
+            // Its own transaction has committed when it returns, so the locks need not wait for the outer one.
+            assertThat(context.getBean(EventLog.class).entries).containsExactly(
+                    "begin", "lock:lockset:stock:A-1", "begin", "work", "commit", "unlock:lockset:stock:A-1",
+                    "commit");
+        });
+    }
+
+    @Test
+    void aMethodThatSuspendsTheTransactionCanBeCalledInsideOne() {
+        this.runner.run(context -> {
+            ShipmentService service = context.getBean(ShipmentService.class);
+            new TransactionTemplate(context.getBean(PlatformTransactionManager.class))
+                    .executeWithoutResult(status -> service.shipWithoutATransaction(List.of("A-1")));
+
+            assertThat(context.getBean(EventLog.class).entries).containsExactly(
+                    "begin", "lock:lockset:stock:A-1", "work", "unlock:lockset:stock:A-1", "commit");
+        });
+    }
+
+    @Test
+    void aListenerAfterTheCommitCanLock() {
+        this.runner.run(context -> {
+            new TransactionTemplate(context.getBean(PlatformTransactionManager.class))
+                    .executeWithoutResult(status -> context.publishEvent(new ShippedAfterCommit(List.of("A-1"))));
+
+            // The transaction has committed, so nothing it read can be older than the locks.
+            assertThat(context.getBean(EventLog.class).entries).containsExactly(
+                    "begin", "commit", "lock:lockset:stock:A-1", "work", "unlock:lockset:stock:A-1");
+        });
+    }
+
+    @Test
+    void aListenerAfterTheCommitCanLockInANewTransaction() {
+        this.runner.run(context -> {
+            new TransactionTemplate(context.getBean(PlatformTransactionManager.class)).executeWithoutResult(
+                    status -> context.publishEvent(new ShippedAfterCommitInANewTransaction(List.of("A-1"))));
+
+            assertThat(context.getBean(EventLog.class).entries).containsExactly(
+                    "begin", "commit", "lock:lockset:stock:A-1", "begin", "work", "commit",
+                    "unlock:lockset:stock:A-1");
+        });
+    }
+
+    @Test
+    void aPlainAfterCommitCallbackIsStillTakenAsInsideTheTransaction() {
+        this.runner.run(context -> {
+            ShipmentService service = context.getBean(ShipmentService.class);
+            // Spring gives no sign there that the commit is done; the listeners run later, in afterCompletion.
+            assertThatThrownBy(() -> new TransactionTemplate(context.getBean(PlatformTransactionManager.class))
+                    .executeWithoutResult(status -> TransactionSynchronizationManager.registerSynchronization(
+                            new TransactionSynchronization() {
+                                @Override
+                                public void afterCommit() {
+                                    service.ship(List.of("A-1"));
+                                }
+                            })))
+                    .isInstanceOf(IllegalTransactionStateException.class);
+
+            assertThat(context.getBean(EventLog.class).entries).containsExactly("begin", "commit");
+        });
+    }
+
+    @Test
+    void aListenerAfterTheCompletionCanLock() {
+        this.runner.run(context -> {
+            new TransactionTemplate(context.getBean(PlatformTransactionManager.class))
+                    .executeWithoutResult(status -> context.publishEvent(new ShippedAfterCompletion(List.of("A-1"))));
+
+            assertThat(context.getBean(EventLog.class).entries).containsExactly(
+                    "begin", "commit", "lock:lockset:stock:A-1", "work", "unlock:lockset:stock:A-1");
         });
     }
 
@@ -439,6 +525,18 @@ class LockSetAutoConfigurationTest {
             this.log.entries.add("work");
         }
 
+        @LockSet(keys = "#barcodes", namespace = "stock")
+        @Transactional(propagation = Propagation.REQUIRES_NEW)
+        public void shipInANewTransaction(List<String> barcodes) {
+            this.log.entries.add("work");
+        }
+
+        @LockSet(keys = "#barcodes", namespace = "stock")
+        @Transactional(propagation = Propagation.NOT_SUPPORTED)
+        public void shipWithoutATransaction(List<String> barcodes) {
+            this.log.entries.add("work");
+        }
+
         @LockSet(keys = "#barcodes", namespace = "stock", waitMillis = 1500, leaseMillis = 4000)
         public void shipWithItsOwnTimes(List<String> barcodes) {
             this.log.entries.add("work");
@@ -471,6 +569,54 @@ class LockSetAutoConfigurationTest {
 
         public void count() {
             this.log.entries.add("work");
+        }
+    }
+
+    record ShippedAfterCommit(List<String> barcodes) {
+    }
+
+    record ShippedAfterCommitInANewTransaction(List<String> barcodes) {
+    }
+
+    record ShippedAfterCompletion(List<String> barcodes) {
+    }
+
+    /** Locks after the transaction that published the event, as the Spring documentation suggests. */
+    public static class ShipmentListener {
+
+        private final ShipmentService service;
+
+        private final EventLog log;
+
+        ShipmentListener(ShipmentService service, EventLog log) {
+            this.service = service;
+            this.log = log;
+        }
+
+        @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+        public void afterCommit(ShippedAfterCommit event) {
+            record(() -> this.service.ship(event.barcodes()));
+        }
+
+        @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+        public void afterCommitInANewTransaction(ShippedAfterCommitInANewTransaction event) {
+            record(() -> this.service.shipInANewTransaction(event.barcodes()));
+        }
+
+        @TransactionalEventListener(phase = TransactionPhase.AFTER_COMPLETION)
+        public void afterCompletion(ShippedAfterCompletion event) {
+            record(() -> this.service.ship(event.barcodes()));
+        }
+
+        /** Spring may only log what a listener throws, so the log records it as well. */
+        private void record(Runnable call) {
+            try {
+                call.run();
+            }
+            catch (RuntimeException ex) {
+                this.log.entries.add("failed:" + ex.getClass().getSimpleName());
+                throw ex;
+            }
         }
     }
 
@@ -517,6 +663,11 @@ class LockSetAutoConfigurationTest {
         @Bean
         ShipmentService shipmentService(EventLog log) {
             return new ShipmentService(log);
+        }
+
+        @Bean
+        ShipmentListener shipmentListener(ShipmentService service, EventLog log) {
+            return new ShipmentListener(service, log);
         }
 
         @Bean

@@ -51,6 +51,10 @@ public @interface LockSet {
     /** What to do when the lock store (Redis) cannot be reached. */
     RedisFailurePolicy onRedisFailure() default RedisFailurePolicy.DEFAULT;
 
-    /** What to do when the method is called inside a transaction that has already begun. */
+    /**
+     * What to do when the method is called inside a transaction that has already begun. A method
+     * whose own @Transactional is REQUIRES_NEW or NOT_SUPPORTED is not taken as inside one, since
+     * it suspends that transaction before it reads anything.
+     */
     ExistingTransactionPolicy onExistingTransaction() default ExistingTransactionPolicy.DEFAULT;
 }

@@ -14,6 +14,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Role;
+import org.springframework.transaction.interceptor.TransactionAttributeSource;
 
 /**
  * Registers the beans that make @LockSet and LockSetTemplate work once the dependency is added.
@@ -46,9 +47,10 @@ public class LockSetAutoConfiguration {
     @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
     static LockSetAnnotationBeanPostProcessor lockSetAnnotationBeanPostProcessor(
             ObjectProvider<LockSetExecutor> executor, ObjectProvider<LockSetKeyResolver> keyResolver,
-            ObjectProvider<LockSetProperties> properties) {
-        return new LockSetAnnotationBeanPostProcessor(
-                new LockSetInterceptor(executor::getObject, keyResolver::getObject, properties::getObject));
+            ObjectProvider<LockSetProperties> properties,
+            ObjectProvider<TransactionAttributeSource> transactionAttributes) {
+        return new LockSetAnnotationBeanPostProcessor(new LockSetInterceptor(executor::getObject,
+                keyResolver::getObject, properties::getObject, transactionAttributes::getIfUnique));
     }
 
     /** The beans that take locks. Left out when lockset.enabled is false. */

@@ -57,11 +57,23 @@ public class LockSetExecutor {
     }
 
     public <T> T execute(LockSetRequest request, LockedAction<T> action) throws Throwable {
+        return execute(request, action, false);
+    }
+
+    /**
+     * @param ownTransaction true when the action suspends the caller's transaction before it does
+     *                       anything (REQUIRES_NEW, NOT_SUPPORTED). It then reads nothing from
+     *                       before the locks, and whatever it commits has committed when it returns,
+     *                       so the locks are released then and not when the caller's transaction
+     *                       completes
+     */
+    <T> T execute(LockSetRequest request, LockedAction<T> action, boolean ownTransaction) throws Throwable {
         if (this.client == null) {
             // No locks, so there is no lock that a transaction could have begun ahead of.
             return action.run();
         }
-        if (!request.allowExistingTransaction() && TransactionSynchronizationManager.isActualTransactionActive()) {
+        boolean insideTransaction = !ownTransaction && isInsideRunningTransaction();
+        if (insideTransaction && !request.allowExistingTransaction()) {
             // Checked before the keys are looked at, so that a call from inside a transaction
             // fails every time, and not only when it happens to have keys to lock.
             throw insideExistingTransaction();
@@ -77,7 +89,7 @@ public class LockSetExecutor {
             // FAIL_OPEN: the store is down, so proceed without locks.
             return action.run();
         }
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+        if (!ownTransaction && TransactionSynchronizationManager.isSynchronizationActive()) {
             // Inside a transaction that the request allows. Releasing now would release before
             // the commit, so hold the locks until the transaction completes.
             try {
@@ -100,6 +112,23 @@ public class LockSetExecutor {
         }
     }
 
+    /**
+     * Whether a transaction is running and has not yet begun to complete.
+     *
+     * Spring clears the synchronizations before it calls afterCompletion, and marks the
+     * transaction inactive only after that. Every @TransactionalEventListener phase after the
+     * commit or rollback (AFTER_COMMIT, AFTER_ROLLBACK, AFTER_COMPLETION) runs in afterCompletion,
+     * so there the transaction is still marked active although it has ended. Requiring the
+     * synchronizations as well leaves those calls out.
+     *
+     * The plain afterCommit callback of a TransactionSynchronization runs before the
+     * synchronizations are cleared, so a call from there is still taken as inside the transaction.
+     */
+    private static boolean isInsideRunningTransaction() {
+        return TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive();
+    }
+
     private static IllegalTransactionStateException insideExistingTransaction() {
         String name = TransactionSynchronizationManager.getCurrentTransactionName();
         return new IllegalTransactionStateException("Lock set requested inside a transaction that has already begun"
@@ -107,7 +136,9 @@ public class LockSetExecutor {
                 + ". The transaction may have read the data before the locks were taken, and under snapshot "
                 + "isolation it keeps reading from before them. Take the locks before the transaction begins, "
                 + "or set onExistingTransaction to ALLOW for this call, or lockset.on-existing-transaction=allow "
-                + "for every call");
+                + "for every call. A @LockSet method that is itself @Transactional(propagation = REQUIRES_NEW) "
+                + "is not rejected; a new transaction begun further in (inside a LockSetTemplate block, or in "
+                + "another method it calls) cannot be seen from here and needs ALLOW");
     }
 
     /**
