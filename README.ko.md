@@ -124,6 +124,39 @@ lockSets.on("stock", barcodes).run(() ->
 
 이미 시작된 트랜잭션 안에서 부르면 어노테이션과 마찬가지로 거부합니다. `onExistingTransaction(ExistingTransactionPolicy.ALLOW)`를 주면 블록이 실행되고, 락은 그 트랜잭션이 끝날 때까지 유지되며, 아래 한계가 그대로 적용됩니다.
 
+### 락을 잡지 못했을 때
+
+어노테이션과 `LockSetTemplate` 모두 아래 예외를 던집니다. 두 경우 모두 메서드나 블록은 실행되지 않았고, 잡아 둔 락도 남아 있지 않습니다. 예외는 `LockSetExceptions` 안에 있고 `LockSetException`을 상속합니다.
+
+| 예외 | 언제 | 보통의 대응 |
+|---|---|---|
+| `LockSetAcquisitionException` | 대기 시간이 끝날 때까지 다른 요청이 키 하나를 쥐고 있었습니다. `getFailedKey()`는 그 키, `getKeys()`는 요청한 키 전체이고 둘 다 접두사와 namespace가 붙어 있습니다. 기다리는 중에 스레드가 인터럽트되어도 이 예외를 던지며, 이때 원인은 `InterruptedException`이고 인터럽트 표시는 다시 세워 둡니다 | `409 Conflict` 또는 나중에 재시도 |
+| `LockSetUnavailableException` | Redis에 연결할 수 없고 정책이 `FAIL_CLOSED`입니다 | `503 Service Unavailable` |
+
+나머지 예외는 호출하는 코드의 실수이고, "락이 바쁘다"를 처리하는 핸들러가 삼키지 않도록 일부러 `LockSetException`이 아닙니다. 쓸 수 없는 키나 음수 대기 시간은 `IllegalArgumentException`, 트랜잭션 안에서의 호출은 `IllegalTransactionStateException`입니다([한계](#한계) 참고). 메서드 자신이 던진 예외는 그대로 전달됩니다.
+
+```java
+import io.github.changhwandev.lockset.LockSetExceptions.LockSetAcquisitionException;
+import io.github.changhwandev.lockset.LockSetExceptions.LockSetUnavailableException;
+
+@RestControllerAdvice
+class LockSetErrorHandler {
+
+    @ExceptionHandler(LockSetAcquisitionException.class)
+    ProblemDetail busy(LockSetAcquisitionException ex) {
+        log.info("Lock busy: {}", ex.getFailedKey());   // 키는 클라이언트에 보여 줄 값이 아닙니다
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "다른 요청이 같은 품목을 처리하고 있습니다");
+    }
+
+    @ExceptionHandler(LockSetUnavailableException.class)
+    ProblemDetail unavailable(LockSetUnavailableException ex) {
+        return ProblemDetail.forStatus(HttpStatus.SERVICE_UNAVAILABLE);
+    }
+}
+```
+
+곧바로 다시 시도하면 대개 또 실패합니다. 같은 키를 기다리느라 대기 시간을 이미 다 썼기 때문입니다. 잠시 뒤에 재시도하거나 호출한 쪽에 맡깁니다.
+
 ## 설정
 
 | 속성 | 기본값 | 설명 |

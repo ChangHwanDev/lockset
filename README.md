@@ -124,6 +124,39 @@ lockSets.on("stock", barcodes).run(() ->
 
 A call inside a transaction that has already begun is rejected, as with the annotation. With `onExistingTransaction(ExistingTransactionPolicy.ALLOW)` the block runs and keeps its locks until that transaction completes, and the limitations below apply.
 
+### When the locks cannot be taken
+
+Both the annotation and `LockSetTemplate` throw these, and in both cases the method or block has not run and no lock is left held. The exceptions are nested in `LockSetExceptions` and extend `LockSetException`.
+
+| Exception | When | Usual response |
+|---|---|---|
+| `LockSetAcquisitionException` | A key was still held by another request when the wait time ran out. `getFailedKey()` is that key and `getKeys()` the whole set, both with the prefix and namespace. Also thrown when the thread is interrupted while waiting; the cause is then an `InterruptedException` and the interrupt flag is set again | `409 Conflict`, or retry later |
+| `LockSetUnavailableException` | Redis could not be reached and the policy is `FAIL_CLOSED` | `503 Service Unavailable` |
+
+The other exceptions are mistakes in the calling code and are deliberately not `LockSetException`s, so that a handler for busy locks does not hide them: `IllegalArgumentException` for a key or wait time that cannot be used, and `IllegalTransactionStateException` for a call inside a transaction (see [Limitations](#limitations)). An exception thrown by the method itself passes through unchanged.
+
+```java
+import io.github.changhwandev.lockset.LockSetExceptions.LockSetAcquisitionException;
+import io.github.changhwandev.lockset.LockSetExceptions.LockSetUnavailableException;
+
+@RestControllerAdvice
+class LockSetErrorHandler {
+
+    @ExceptionHandler(LockSetAcquisitionException.class)
+    ProblemDetail busy(LockSetAcquisitionException ex) {
+        log.info("Lock busy: {}", ex.getFailedKey());   // the key is not meant for the client
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "The items are being changed by another request");
+    }
+
+    @ExceptionHandler(LockSetUnavailableException.class)
+    ProblemDetail unavailable(LockSetUnavailableException ex) {
+        return ProblemDetail.forStatus(HttpStatus.SERVICE_UNAVAILABLE);
+    }
+}
+```
+
+A retry right away usually fails again, because the wait time was already spent waiting for the same key. Retry after a delay, or let the caller decide.
+
 ## Configuration
 
 | Property | Default | Description |
